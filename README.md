@@ -10,6 +10,18 @@ Related documents: `PRD.md` (the supplied PRD, converted from PDF),
 `DECISION.md` (gaps, interpretations, and decisions), `docs/DEV_LOG.md`
 (commands and results), `CLAUDE.md` (working rules for this assignment).
 
+## Repository layout
+
+All source code is under `src/` (DEC-021):
+
+| Path | Contents |
+|---|---|
+| `src/daemon/` | `agent-traced` (C++23, eBPF): `src/` program, `lib/` libraries, `tests/`, `external/` submodules libbpf v1.8.0 and bpftool v7.8.1 |
+| `src/monitor/` | Rust workspace: `cli` (`agent-trace`), `server`, `dashboard` (Dioxus web), `daemon-client`, `api-types` |
+| `src/proto/` | CON-daemon-api contract `agenttrace/v1/daemon.proto` and vendored `google/rpc` protos |
+| `build/` | build outputs (not tracked): `build/daemon/agent-traced`, `build/monitor/agent-trace` |
+| `docs/` | `DEV_LOG.md`, `PROTO_RECONSTRUCTION.md`, superseded `DECISIONS.md` |
+
 ## Status against the PRD
 
 Status words: **verified** = run and checked on the development machine;
@@ -18,9 +30,9 @@ Status words: **verified** = run and checked on the development machine;
 
 | PRD feature | Scope | Status |
 |---|---|---|
-| FEAT-000 | Development environment, tool versions | verified, except the `protoc` schema check (no `proto/` yet, DEC-003) |
+| FEAT-000 | Development environment, tool versions | verified; `src/proto/` is compiled by `protoc` in every `make` (DEC-003) |
 | FEAT-001 | Daemon build skeleton: Makefile, `lib/common`, one eBPF program (`exec_count`) attached by `agent-traced`, unit and privileged tests, fmt/lint, CI | verified except lint and CI: build, unit tests, real eBPF attach (`sudo build/daemon/agent-traced`), and real exec observation (`sudo make test-privileged`, count == 1 after the WSL 2 PID-namespace fix, DEC-005). `make lint-daemon` pending clang-tidy-19 (DEC-006). CI workflow written, never run (no remote) |
-| 1단계 RUN flow (DEC-017) | Daemon: process fork/exec/exit capture per session, masking, SQLite store, gRPC API on a Unix socket (`proto/`, DEC-004). Monitor: `agent-trace run`, `monitor`, `stop`, `daemon status`; local dashboard (session list, session timeline, filters, loss marker, themes) | verified with the real daemon on WSL 2: a `run` session's real events (11) stored, shown in Chrome with `--token=***` masking and exit code 3, and shown again after a daemon restart. Not checked: filter controls and dark theme in the browser, `stop` against a live session |
+| 1단계 RUN flow (DEC-017) | Daemon: process fork/exec/exit capture per session, masking, SQLite store, gRPC API on a Unix socket (`src/proto/`, DEC-004). Monitor: `agent-trace run`, `monitor`, `stop`, `daemon status`; local dashboard (session list, session timeline, filters, loss marker, themes) | verified with the real daemon on WSL 2: a `run` session's real events (11) stored, shown in Chrome with `--token=***` masking and exit code 3, and shown again after a daemon restart. Not checked: filter controls and dark theme in the browser, `stop` against a live session |
 | Other FEAT-002 … FEAT-020 | File/network capture, alerts and rules, WATCH, config, `daemon start/stop`, web demo, release, NFR measurement | not started (scope decided after the RUN flow, DEC-017) |
 
 Not implemented: `agent-trace watch`, `agent-trace daemon start|stop`

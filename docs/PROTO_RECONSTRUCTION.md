@@ -1,6 +1,6 @@
 # proto 재구성 계약 결정 항목 (D-2 → P-9)
 
-대상: `proto/agenttrace/v1/daemon.proto` (package `agenttrace.v1`, service `DaemonService`), `proto/google/rpc/{status,error_details}.proto`.
+대상: `src/proto/agenttrace/v1/daemon.proto` (package `agenttrace.v1`, service `DaemonService`), `src/proto/google/rpc/{status,error_details}.proto`. (2026-12-09 DEC-021로 `proto/`에서 이동. 아래 본문의 경로는 이동 전 표기.)
 근거 문서: PRD v3.0 PDF — CON-daemon-api(“Data types” 발췌, Operations 표, Error contract, Guarantees), daemon.md 저장소 스키마, monitor.md HTTP API, architecture/contract changelog.
 상태: **결정 대기**. 아래 항목에 답을 받은 뒤 `.proto`를 작성하고 protoc로 검증한다.
 

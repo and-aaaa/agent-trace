@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  daemon:
+  build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -20,10 +20,18 @@ jobs:
             pkg-config libelf-dev zlib1g-dev libcap-dev libgrpc++-dev protobuf-compiler-grpc \
             libprotobuf-dev protobuf-compiler libsqlite3-dev libtomlplusplus-dev libgtest-dev
 
+      - name: Rust toolchain and dx (README, DEC-019)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal             --default-toolchain 1.100.1 --component rustfmt,clippy --target wasm32-unknown-unknown
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/cargo" install dioxus-cli --version 0.7.11 --locked
+
       - run: make
       - run: make test
       - run: make fmt-check-daemon
       - run: make lint-daemon
+      - run: make lint-monitor
+      - run: make -C src/monitor fmt-check
       - run: make build-tests
       - run: sudo make test-privileged
 

@@ -63,9 +63,9 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-018 | FEAT-002~020 스펙/Scope Lock 부재 | 미결정 | 결정 대기 | — |
 | DEC-019 | Rust·dx·crate 버전 | 사용자 | 확인 대기 | 검증됨(빌드) |
 | DEC-020 | 원본 PDF 커밋 여부 | 미결정 | 결정 대기 | — |
-| DEC-021 | 제출 목록의 루트 `src/` vs `daemon/`·`monitor/` 구조 | 미결정 | 결정 대기 | — |
+| DEC-021 | 제출 목록의 루트 `src/` vs `daemon/`·`monitor/` 구조 | 사용자 | 확인 대기 (C: `src/` 아래로 이동) | 검증 대기 |
 | DEC-022 | 한국어 요약판 "멈추기 확인 창"(그림 9) | 미결정 | 결정 대기 | — |
-| DEC-023 | 커밋 전 파일 모드 정리 | 미결정 | 결정 대기 | — |
+| DEC-023 | 커밋 전 파일 모드 정리 | 사용자 | 확인 대기 | 검증됨 |
 | DEC-024 | 이번 단계 StartSession(WATCH)은 UNIMPLEMENTED | Claude 가정 | 확인 대기 | 검증됨(단위) |
 | DEC-025 | 데몬 내부 구조 단순화(락, 스트림, cwd, processes 테이블) | Claude 가정 | 확인 대기 | 일부 검증됨 |
 | DEC-026 | argv 마스킹을 한 인자 안의 옵션 형태까지 확장 | 사용자 | 확인 대기 | 검증됨(단위·특권) |
@@ -313,10 +313,12 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 ### DEC-021. 제출 목록의 루트 `src/`
 - **Related Requirement:** 제출 양식 필수 목록(`src/`) ↔ architecture.md Repository layout(`daemon/`, `monitor/`, `proto/`), 결정 로그("Two modules (daemon/, monitor/) and one contract; proto/ at the top level").
 - **Issue:** 제출 양식이 루트 `src/`를 요구하지만 PRD가 확정한 구조와 현재 빌드는 `daemon/`·`monitor/` 기준이다.
-- **Options:** 사용자 보고서 참고(A 그대로 + README 대응표, B 루트 `src/` 안내 파일, C `src/daemon`·`src/monitor`로 이동, D 심볼릭 링크, E 제출 아카이브만 재구성).
-- **Decision:** —
-- **Decided by:** 미결정
-- **Status:** 결정 대기
+- **Options:** (A) 그대로 + README 대응표 (B) 루트 `src/` 안내 파일 (C) `src/daemon`·`src/monitor`로 이동 (D) 심볼릭 링크 (E) 제출 아카이브만 재구성.
+- **Decision (2026-12-09):** C. `daemon/` → `src/daemon/`, `monitor/` → `src/monitor/`, 공용 계약 `proto/` → `src/proto/`(사용자 선택). `git mv`로 이동해 이력 유지. 빌드 산출물은 루트 `build/` 유지(`build/daemon/agent-traced`, `build/monitor/agent-trace`). 이동 전 상태는 커밋 `3b08f13`(체크포인트)에 보존.
+- **Reason:** 사용자 결정: 과제의 루트 `src/`는 예시가 아니라 실제 소스코드의 필수 위치. PRD architecture.md의 모듈 경계(daemon/monitor/contract 분리)는 `src/` 아래에서 그대로 유지하고, 최상위 위치만 과제 양식에 맞춘다.
+- **Impact:** `.gitmodules`(path `src/daemon/external/{libbpf,bpftool}`; submodule name은 기존 `daemon/external/...` 유지), 루트 `Makefile`(`-C src/daemon`, `-C src/monitor`), `src/daemon/Makefile`(`OUTPUT` → `../../build/daemon`; proto 경로 `../proto`는 그대로), `src/monitor/Makefile`(`ROOT := ../..`), `.github/workflows/ci.yml`(monitor용 Rust·dx 설치, lint-monitor·fmt-check 추가), README(Repository layout 표), CLAUDE.md, `src/proto/README.md`, `docs/PROTO_RECONSTRUCTION.md`. 이 시점 이전의 DEV_LOG·DECISION 항목에 적힌 `daemon/…`, `monitor/…`, `proto/…` 경로는 이동 전 표기이며 각각 `src/` 아래로 읽는다. PRD architecture.md의 Repository layout과 다르다(PRD는 수정하지 않음).
+- **Decided by:** 사용자
+- **Status:** 확인 대기
 
 ### DEC-022. 한국어 요약판의 "멈추기 확인 창"
 - **Related Requirement:** agent-trace_PRD.pdf 5.4 그림 9("멈추기 전에 '에이전트는 계속 실행된다'고 확인받는 창") ↔ 영문판 Part 9(멈추기 버튼만 있고 확인 창 서술 없음), REQ-SESS-4.
@@ -329,9 +331,12 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Related Requirement:** 없음(운영). DEC-007.
 - **Issue:** drvfs에서 복사된 미추적 파일이 0777이다. 그대로 `git add`하면 100755로 기록된다. `/add-dir` 경로로 편집한 파일 일부는 이미 0644가 되었다(DEV_LOG).
 - **Options:** (A) 일반 소스·문서만 0644로 맞춤(실행 권한이 필요한 파일은 없음) (B) 그대로 둠.
-- **Decision:** — (정확한 대상 목록 확인 후 적용)
-- **Decided by:** 미결정
-- **Status:** 결정 대기
+- **Decision (2026-12-09):** 디스크 권한은 바꾸지 않고, 0777로 남아 있던 데몬 소스 7개(`daemon/lib/common/{log.h,log.cpp,error.cpp,expected.h,error.h}`, `daemon/tests/privileged/exec_count_test.cpp`, `daemon/tests/unit/common_test.cpp`)만 `git add --chmod=-x`로 Git에 100644 기록. 원본 PRD PDF 2개는 커밋에서 제외(미추적 유지), 루트 `PRD.md`는 포함.
+- **Reason:** 사용자 결정. 실행 권한이 필요한 추적 파일 없음.
+- **Impact:** 체크포인트 커밋 `3b08f13`. 작업 사본에서 7개 파일은 `git status`에 모드 차이로 보일 수 있음(디스크 0777).
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — `git ls-files -s`에서 100644가 아닌 항목은 submodule 2개(160000)뿐.
 
 ### DEC-024. 이번 단계의 StartSession(WATCH)
 - **Related Requirement:** CON-daemon-api StartSession, DEC-017(1단계 = RUN).

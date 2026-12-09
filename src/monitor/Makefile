@@ -1,6 +1,6 @@
 # Monitor build (FEAT-002): the dashboard SPA is built with dx, then embedded
 # into the agent-trace binary. Output: build/monitor/agent-trace.
-ROOT := $(abspath ..)
+ROOT := $(abspath ../..)
 TARGET_DIR := $(ROOT)/build/monitor/target
 DIST := $(TARGET_DIR)/dx/dashboard/release/web/public
 CARGO_ENV := CARGO_TARGET_DIR=$(TARGET_DIR)

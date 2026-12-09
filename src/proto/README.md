@@ -1,4 +1,4 @@
-# proto/
+# src/proto/
 
 | Path | Origin |
 |---|---|

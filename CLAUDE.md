@@ -36,8 +36,9 @@
 - 외부 서비스로 사용자 정보를 보내지 않는다.
 
 ## 계약과 범위
-- `proto/`는 PDF에서 재구성한다(DEC-003). PDF에 없는 번호·타입은 DEC-004 결정 후 확정한다. 확정 후 v1은 additive 변경만.
+- `src/proto/`는 PDF에서 재구성한다(DEC-003). PDF에 없는 번호·타입은 DEC-004 결정 후 확정한다. 확정 후 v1은 additive 변경만.
 - 기능별 Scope Lock(PRD의 FEAT 스펙)을 따른다. 범위 밖 파일이 필요하면 먼저 알린다. 과제 제출 문서는 예외(DEC-015).
+- 소스 위치: `src/daemon/`, `src/monitor/`, `src/proto/`(DEC-021). 빌드 산출물은 루트 `build/`.
 - PID는 agent-traced가 실행되는 PID namespace 기준이다(DEC-005).
 
 ## 작업 환경

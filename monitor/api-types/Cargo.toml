@@ -1,0 +1,13 @@
+[package]
+name = "api-types"
+description = "JSON types of the internal HTTP API (server <-> dashboard)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

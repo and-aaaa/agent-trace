@@ -1,0 +1,389 @@
+# DEV_LOG
+
+## 2026-12-09 — 저장소·명세 확인, FEAT-001 초안 작성(중단), FEAT-000 준비
+
+### 목표
+- PRD(agent-trace-PRD-en-comprehensive.pdf v3.0, agent-trace_PRD.pdf 한국어 요약판)와 저장소 상태 확인
+- FEAT-000 환경 확인 준비, FEAT-001 eBPF 부착/exec 테스트 준비
+- 사용자 지시(2026-12-09)로 FEAT-001 추가 구현은 **중단**. Ubuntu(WSL 2) 환경 확인 후 재개.
+
+### 확인한 사실 (근거 있음)
+| 항목 | 결과 | 확인 방법 |
+|---|---|---|
+| 저장소 내용 | PDF 2개뿐. `docs/`, `proto/`, `CLAUDE.md`(root/daemon/monitor), `packaging/`, 코드, git 없음 | `ls -la`, `find` |
+| 호스트 OS | Windows 11 Home 10.0.26300, x64, i5-14450HX, RAM 15.6 GB, HypervisorPresent=True | `Get-CimInstance` |
+| WSL | **미설치** ("Linux용 Windows 하위 시스템 설치되어 있지 않습니다") | `wsl.exe -l -v` |
+| Windows측 도구 | git, ssh 있음. cargo/rustc/clang/gcc/make/protoc/docker 없음 | `Get-Command` |
+| Linux 커널·BTF·도구 버전 | **미확인** (Linux 환경 없음) | — |
+
+### PDF ↔ 저장소/환경 충돌
+1. PRD Constraints: "owner's development environment (WSL2, kernel 6.18) exposes BTF" ↔ 이 PC에 WSL 없음.
+2. PRD 7.1/Appendix C/CON-daemon-api: `proto/agenttrace/v1/daemon.proto`가 규범(normative), PDF는 "Abridged excerpt" ↔ `proto/` 없음. 원본 9개 문서는 "docs.zip"으로 제공되었다고 하나 폴더에 없음.
+3. FEAT-000 Acceptance의 `protoc -I proto ... daemon.proto ...` 검사는 proto가 없어 수행 불가 → FEAT-000은 proto 항목 때문에도 완료 불가.
+4. 모듈 스펙의 코딩 규칙은 `daemon/CLAUDE.md`, `monitor/CLAUDE.md`, root `CLAUDE.md`에 있다고 하나 파일 없음.
+5. 사용자 요청 문서 `docs/DEV_LOG.md`, `docs/DECISIONS.md`는 FEAT-001 Scope Lock 경로 밖 → 사용자 지시로 작성(PRD 위반 아님을 명시해 둠).
+
+### 변경 파일
+| 파일 | 상태 | 비고 |
+|---|---|---|
+| `.git/` | 신규 | `git init -b main` 후 `feature/001-daemon-build-skeleton` 체크아웃. **커밋 없음** |
+| `.gitmodules` | 신규(staged) | libbpf, bpftool submodule 정의 |
+| `daemon/external/libbpf` | gitlink(index만) | 아래 "submodule 고정" 참조 |
+| `daemon/external/bpftool` | gitlink(index만) | 아래 참조 |
+| `daemon/lib/common/{error.h,error.cpp,expected.h,log.h,log.cpp}` | 신규, 미빌드 | Error / Expected<T> / log_* |
+| `daemon/src/bpf/exec_count.bpf.c` | 신규, 미빌드 | sched_process_exec per-TGID 카운트 |
+| `daemon/src/probes/exec_count_probe.{h,cpp}` | 신규, 미빌드 | skeleton RAII 소유, load/attach, map 조회 |
+| `daemon/src/main.cpp` | 신규, 미빌드 | --version / usage(2) / attach 후 SIGINT·SIGTERM 대기 |
+| `daemon/tests/unit/common_test.cpp` | 신규, 미빌드 | Error·Expected·log 단위 테스트 |
+| `daemon/tests/privileged/exec_count_test.cpp` | 신규, 미빌드 | /bin/true 자식 exec count == 1, root 아니면 실패 |
+| `docs/DEV_LOG.md`, `docs/DECISIONS.md` | 신규 | 이 기록 |
+
+**미작성 (FEAT-001 남은 범위):** `daemon/Makefile`(버전 헤더 `agent_traced_version.h` 생성 포함), 최상위 `Makefile`, `daemon/.clang-format`, `daemon/.clang-tidy`, `.gitignore`, `.github/workflows/ci.yml`, README "Build" 섹션, `docs/reports/001-daemon-build-skeleton.md`.
+
+### submodule 고정 (확인 전 상태)
+| 경로 | 태그 | 가리키는 commit | 태그 종류 |
+|---|---|---|---|
+| daemon/external/libbpf | v1.8.0 | 85c0d575a447651bbeb8e2376eacd64c30dce9a6 | lightweight |
+| daemon/external/bpftool | v7.8.1 | 0711105b503c2fd37ac7a219163fb488b3b59d88 (태그 객체 648bf5c8…) | annotated |
+
+- 선정 근거: FEAT-001 Scope "each pinned to its latest release tag". 2026-12-09에 `git ls-remote --tags`로 `vX.Y(.Z)` 형식 태그를 버전 정렬해 최신값 선택 (libbpf: …v1.6.3, v1.7.0, v1.8.0 / bpftool: …v7.7.0, v7.8.0, v7.8.1).
+- 등록 방식: `git update-index --add --cacheinfo 160000,<sha>,<path>` — index에만 기록, 체크아웃하지 않음(`git status`에 `AD`로 표시되는 것이 정상).
+- **확인되지 않은 것:** GitHub Releases 페이지의 "latest release"와 태그 최신값이 같은지, bpftool v7.8.1의 내장 libbpf submodule이 정상 초기화되는지, 두 버전이 Ubuntu 24.04 툴체인에서 빌드되는지, CO-RE 로드가 실제 커널에서 되는지.
+
+### 내부 구현 선택 (되돌리기 쉬움, 기록만)
+- `tp_btf/sched_process_exec` 사용: BTF 기반 tracepoint라 tracefs 마운트에 의존하지 않음. BTF는 PRD상 필수이므로 새 요구조건 아님. 실패 시 `tracepoint/sched/sched_process_exec`로 교체 가능.
+- agent-traced는 libbpf 자체 로그를 끔: 계약의 "startup failure → 한 줄 `agent-traced: error:`"를 지키기 위함. privileged 테스트에서는 켬.
+- BPF LICENSE 문자열 `"Dual BSD/GPL"`은 임시값(프로젝트 라이선스 미정 → DECISIONS P-6).
+- `Error::from_errno`는 음수(libbpf의 -errno)를 양수로 정규화, 카테고리 기본값 io(세 번째 인자로 변경 가능).
+
+### 실행한 명령과 결과
+| 명령 | 결과 |
+|---|---|
+| `wsl.exe -l -v` | WSL 미설치 |
+| `pdftotext -layout`, PyMuPDF 텍스트 추출 | 영문 58쪽, 한국어 15쪽 판독 |
+| `git ls-remote --tags` (libbpf, bpftool) | 위 표 |
+| `git init`, `git update-index --cacheinfo` | 성공, 커밋 없음 |
+
+### 실행하지 않은 테스트와 이유
+- 빌드, `make test`, `make build-tests`, fmt/lint: Makefile 미작성 + Linux 툴체인 없음.
+- `sudo make test-privileged`, `sudo build/daemon/agent-traced`: 사용자가 실행할 특권 테스트, Linux 환경 없음.
+- FEAT-000 검사 전부: WSL 미설치.
+
+### 다음 완료 기준
+1. (사용자) WSL 2 + Ubuntu 24.04 설치, 커널·BTF 확인 결과 공유.
+2. FEAT-000: 도구 설치(사용자 sudo) 및 버전 확인. proto 검사 항목은 P-2 결정 전까지 보류로 표기.
+3. FEAT-001 재개 후 세 단계를 따로 보고: (a) 빌드 성공 (b) 실제 eBPF 부착(`probes attached`) (c) exec 이벤트 관측(privileged test에서 count == 1).
+
+## 2026-12-09 — FEAT-000 1단계: WSL 2 / 커널 / BTF 확인
+
+### 목표
+사용자가 설치한 WSL 2 + Ubuntu 24.04가 PRD 기준선(Linux, kernel 5.15+, BTF)을 만족하는지 비특권 명령으로 확인.
+
+### 실행 명령과 결과 (모두 일반 사용자 `dev`, uid 1000, sudo 미사용)
+| 확인 | 명령 | 결과 | 판정 |
+|---|---|---|---|
+| WSL | `wsl -l -v`, `wsl --version` | Ubuntu-24.04 VERSION 2, WSL 3.0.5.0, 커널 6.18.58.1-1 | 충족 |
+| OS | `/etc/os-release` | Ubuntu 24.04.5 LTS, VERSION_ID 24.04 | 충족 |
+| 아키텍처 | `uname -m` | x86_64 | 충족(릴리스 대상과 동일) |
+| 커널 | `uname -r` | 6.18.58.1-microsoft-standard-WSL2 | 충족(≥5.15, PRD 기재 6.18과 일치) |
+| BTF | `ls -l /sys/kernel/btf/vmlinux` | 존재, 0444 root, 6,037,569 B | 충족 |
+| 커널 설정 | `zcat /proc/config.gz \| grep ...` | BPF, BPF_SYSCALL, BPF_JIT, BPF_EVENTS, DEBUG_INFO_BTF, KPROBES, BPF_LSM, FTRACE, FUNCTION_TRACER, DYNAMIC_FTRACE_WITH_DIRECT_CALLS, IKCONFIG_PROC 모두 `=y` | 충족 (fentry 전제 조건도 설정상 존재) |
+| tp_btf 대상 | `grep -c -a btf_trace_sched_process_{exec,fork,exit} /sys/kernel/btf/vmlinux` | 각 1 | 타입 이름 존재(부착 가능성은 미검증) |
+| 기타 | unprivileged_bpf_disabled | 2 (일반 사용자 BPF 불가 → 데몬 root 필요, 설계와 일치) | 기록 |
+| 기타 | PID 1, mount | systemd, tracefs `/sys/kernel/tracing` 마운트됨 | 기록 |
+| 자원 | nproc / free / df | 16 CPU, 7.6 GiB RAM, 955 GB 여유 | 기록 |
+| 도구 | `command -v ...` | git만 있음. make, gcc/g++, clang, llvm, clang-format/tidy, bear, pkg-config, protoc, grpc_cpp_plugin, cargo, rustc, dx 없음 | **미충족 → 설치 필요(사용자 sudo)** |
+| apt 후보 | `apt-cache policy` | g++ 13.2.0, libsqlite3-dev 3.45.1, libelf-dev 0.190만 보임. clang·clang-tidy·gRPC·toml++·gtest·bear 후보 없음 | `apt update` 전이라 universe 목록 없음 → 판단 보류 |
+
+### 참고: 실행 방법 메모
+- Git Bash에서 `wsl.exe ... bash -c '...$var...'`는 변수가 소실됨 → 스크립트 파일 + `MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu-24.04 -- bash /mnt/c/...` 로 실행.
+
+### 미실행 / 다음 완료 기준
+- `sudo apt-get update` 및 패키지 설치(사용자). 이후 도구 버전표 작성, `pkg-config --exists grpc++ protobuf sqlite3 gtest_main` 확인.
+- protoc 스키마 검사: proto 없음(P-2) → 보류.
+- clang-tidy 버전(P-5): apt update 후 후보 버전 확인하여 결정 요청.
+
+## 2026-12-09 — FEAT-000 도구 버전, 작업 사본 이전, FEAT-001 빌드·일반 권한 테스트
+
+### 작업 사본 이전 (D-3)
+- `cp -a /mnt/c/Users/ASUS/OneDrive/Desktop/Work/agent-trace ~/agent-trace` (대상이 없음을 먼저 확인). OneDrive 원본은 이후 수정하지 않음.
+- 복사 직후 `git diff --summary`: `.gitmodules` mode 100644→100755 1건 → 그 파일만 `chmod 644`. `git diff --cached --summary`는 원본과 동일(.gitmodules 100644, gitlink 2개 160000).
+- 추적되지 않는 파일은 drvfs에서 온 0777 그대로(스크립트 없음, Git 모드 기록 없음). 첫 `git add` 전에 처리 필요.
+- 편집 경로: Claude는 Windows scratchpad `stage/`에서 편집 → `push.sh`로 `~/agent-trace`에 복사(신규 0644, 기존 파일은 모드 유지). 빌드·테스트는 WSL `~/agent-trace`에서만 실행.
+- `git submodule update --init --recursive`: libbpf v1.8.0(85c0d57), bpftool v7.8.1(0711105), bpftool 내장 libbpf도 85c0d57(v1.8.0)으로 우리 libbpf와 동일 commit.
+
+### FEAT-000 도구 버전 (실측, 일반 사용자)
+| 도구/패키지 | 버전 |
+|---|---|
+| GNU Make | 4.3 |
+| g++ | 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) |
+| clang / clang-format / clang-tidy / llvm-strip | 18.1.3 (1ubuntu1) |
+| bear | 3.1.3 |
+| pkg-config | 1.8.1 |
+| protoc (libprotoc) / protobuf | 3.21.12 |
+| grpc++ / protobuf-compiler-grpc | 1.51.1 / 1.51.1-4.1build5 |
+| sqlite3 | 3.45.1 |
+| gtest / gtest_main | 1.14.0 |
+| libelf / zlib / libcap / tomlplusplus | 0.190 / 1.3 / 2.66 / 3.4.0 |
+- `pkg-config --exists grpc++ protobuf sqlite3 gtest_main`: OK.
+- apt 후보: clang-tidy-19 1:19.1.1-1ubuntu1~24.04.2, clang-tidy-20 1:20.1.2-0ubuntu1~24.04.3 (Ubuntu 공식 noble 저장소).
+- `std::expected` 실험: g++ 13 `-fsyntax-only` OK. clang++ 18은 `error: use of undeclared identifier 'std'` (clang 18 `__cpp_concepts`=201907L, libstdc++ 13 `<expected>`는 202002L 요구). clang-tidy 18 동일 오류.
+- protoc 스키마 검사: proto 재구성(D-2) 전이라 미실행.
+
+### FEAT-001 결과 (일반 사용자 dev, sudo 미사용)
+| # | 명령 | 종료 코드 | 결과 |
+|---|---|---|---|
+| 1 | `make clean; make V=1` | 0 | 경고 0건(우리 코드·외부 모두). `-pedantic -Werror`는 우리 코드에만, libbpf/skel/gen은 `-isystem` |
+| 2 | 두 번째 `make` | 0 | 재빌드 없음(top-level의 `make -C daemon` 한 줄만 출력) |
+| 3 | `touch lib/common/log.h; make` | 0 | 그 헤더를 포함하는 main.o, log.o만 재컴파일 후 재링크 |
+| 4 | `make test` | 0 | 9/9 통과 (Error 5, Expected 3, Log 1) |
+| 5 | `make build-tests` | 0 | `build/daemon/tests/privileged_tests` 생성 |
+| 6 | `make fmt-check-daemon` | 2 → 수정 후 0 | exec_count.bpf.c 주석 앞 공백 2곳 수정 |
+| 7 | `build/daemon/agent-traced --version` | 0 | `agent-traced 0.0.0-dev` (커밋 없음 → fallback) |
+| 8 | `build/daemon/agent-traced` (일반 사용자) | 1 | `agent-traced: error: cannot load the BPF programs (agent-traced must run as root): Operation not permitted` 한 줄 |
+| 9 | `build/daemon/agent-traced --bogus` | 2 | usage 한 줄 |
+| 10 | `make test-privileged` (일반 사용자) | 2 | 의도대로 FAILED(geteuid != 0) — 거짓 통과 없음 |
+| 11 | `find build -user root` | — | 출력 없음 |
+| 12 | `make lint-daemon` (clang-tidy 18) | 2 | `no template named 'Expected'` 등 clang-diagnostic-error 연쇄 → P-5. 그 외 `bugprone-narrowing-conversions` 1건(exec_count_probe.cpp:67)은 Expected 해석 실패에서 파생된 것으로 보이나 clang-tidy 19에서 재확인 필요 |
+| 13 | lint 후 `make` | 0 | 정상 |
+- 수정 사항: make가 중간 산출물 `exec_count.bpf.o`를 지워 매번 재빌드되던 문제 → `.SECONDARY: $(BPF_OBJS)` 추가.
+
+### 구분 보고
+- (a) 빌드 성공: **확인됨** (위 1–5).
+- (b) 실제 eBPF 부착: **미확인** — 사용자 sudo 실행 대기.
+- (c) exec 이벤트 관측: **미확인** — 사용자 `sudo make test-privileged` 대기.
+
+### 미작성 / 미실행
+- `.github/workflows/ci.yml`, README "Development environment"/"Build" 섹션, `docs/reports/001-daemon-build-skeleton.md`: P-5 결정(apt 명령에 clang-tidy-19 포함 여부) 후 작성.
+- `make lint-daemon` 통과: P-5 결정 후.
+
+### 결정 반영 (같은 날)
+- D-2(proto는 PDF에서 재구성), D-3(작업 사본 = WSL ~/agent-trace), D-4(clang-tidy-19, A안)를 DECISIONS.md에 기록. DEV_LOG·DECISIONS는 WSL 사본이 복사 이후 변경되지 않았음을 `cmp`로 확인한 뒤 추가분만 병합.
+
+## 2026-12-09 — FEAT-001 특권 테스트 실패 분석 (exec count 기대 1, 실제 0)
+
+### 사용자 실행 결과
+- `cd ~/agent-trace && sudo make test-privileged` → `ExecCountProbeTest.RecordsExactlyOneExecForTrueChild` FAILED: 기대값 1, 실제값 0. (사용자 보고)
+
+### 단계별 좁히기 (일반 권한으로 코드·환경 확인)
+| 단계 | 판정 | 근거 |
+|---|---|---|
+| 프로브 로드·부착 | **성공으로 판단** | 테스트는 `ASSERT_TRUE(probe.has_value())` 이후 fork/waitpid/count 조회까지 진행해 마지막 `EXPECT_EQ`에서 실패. 로드·부착 실패였다면 앞 ASSERT에서 중단됨 |
+| /bin/true 실행 | 성공 | `ASSERT_EQ(WEXITSTATUS(status), 0)` 통과 후 count 단계 도달 |
+| 카운터 조회 | 오류 없음 | `ASSERT_TRUE(child_count.has_value())` 통과 → lookup이 ENOENT(→0)를 돌려줌, 즉 **조회한 키가 map에 없음** |
+| exec 관측(키 불일치) | **유력 원인** | 아래 PID namespace 근거 |
+
+### PID namespace 근거
+- `readlink /proc/self/ns/pid` = `pid:[4026532215]`. 커널 초기 PID namespace inode는 고정값 4026531836(PROC_PID_INIT_INO) → WSL Ubuntu는 **초기 namespace가 아닌 하위 PID namespace**에서 실행(PID 1 = systemd, NSpid 1).
+- BPF `bpf_get_current_pid_tgid()`는 초기 namespace 기준 TGID를 반환. 테스트는 `fork()`가 돌려준 namespace 내부 PID로 조회 → 키 불일치로 0.
+- 대조군 `exec_count(getpid()) == 0`은 같은 이유로 항상 0이 되어 구분력이 없었음(테스트 설계 한계로 기록).
+- 아직 **가설**: BPF가 기록한 실제 키를 보지 못함. bootstrap bpftool은 map 덤프 미지원(`command 'map' is not supported in bootstrap mode`). 사용자 tracefs 확인 명령으로 확정 예정.
+- 관련 사실: `bpf_get_ns_current_pid_tgid` 헬퍼가 커널 BTF와 libbpf v1.8.0 `bpf_helper_defs.h`(helper 120)에 존재.
+
+### PRD와의 관계 (결정 필요, 임의 확정하지 않음)
+- CON-daemon-api: ProcessRef의 PID는 "/proc/<pid>/stat ... (host PID namespace)", product.md Non-goals: "only processes in the host PID namespace are supported". 한편 product.md Constraints는 사용자 개발 환경을 WSL2로 명시. WSL2에서는 사용자가 보는 "호스트" PID namespace와 커널 초기 namespace가 다름 → 해석 결정 필요(DECISIONS P-10).
+- 기대값 1은 유지. 코드 수정은 P-10 결정 후.
+
+## 2026-12-09 — D-5 적용: PID namespace 기준 TGID로 exec_count 수정
+
+### 변경
+- `daemon/src/bpf/exec_count.bpf.c`: `bpf_get_current_pid_tgid()` → `bpf_get_ns_current_pid_tgid(pidns_dev, pidns_ino, ...)`. `const volatile` rodata `pidns_dev`/`pidns_ino` 추가. 데몬 namespace 밖 task는 세지 않음.
+- `daemon/src/probes/exec_count_probe.{h,cpp}`: load 전에 `/proc/self/ns/pid`를 stat해 inode와 커널 내부 dev_t 인코딩(major<<20|minor)을 rodata에 설정. stat 실패 시 io 오류.
+- 테스트 기대값 1은 변경하지 않음.
+- 선택 이유: `ns_match()`는 커널 내부 dev_t와 비교하므로 stat()의 st_dev를 그대로 넘기면 안 됨(이 환경은 dev=4 → major 0이라 결과 동일하지만 일반화를 위해 변환).
+
+### 실행 결과 (일반 사용자)
+| 명령 | 종료 코드 | 결과 |
+|---|---|---|
+| `make` | 0 | 경고 없음. skeleton에 `pidns_dev`, `pidns_ino` rodata 생성 확인 |
+| `llvm-objdump -d exec_count.bpf.o \| grep -c 'call 0x78'` | — | 1 (helper 120 = get_ns_current_pid_tgid 호출 1곳) |
+| `make test` | 0 | 9/9 통과 |
+| `make build-tests` | 0 | 특권 테스트 재빌드 |
+| `make fmt-check-daemon` | 2 → 0 | `struct stat ns_stat {};` 형식 1건 `clang-format -i`로 수정 |
+| `stat /proc/self/ns/pid` | — | dev=4, ino=4026532215 |
+| `find build -user root` | — | 출력 없음 |
+
+### 의도하지 않은 권한 변화 (보고)
+- `/add-dir`(UNC) 경로로 편집한 파일은 0777 → 0644로 바뀜: `daemon/src/bpf/exec_count.bpf.c`, `daemon/src/probes/exec_count_probe.cpp`, `daemon/src/probes/exec_count_probe.h`, `docs/DECISIONS.md`. (`docs/DEV_LOG.md`는 `cat >>`로 덧붙여 0777 유지 — 단, 이 정정 편집 후 상태는 아래 확인 참고.) 모두 앞서 644 변경을 제안한 일반 소스·문서 목록에 있던 파일. 권한 변경 보류 지시와 어긋나므로 되돌리지 않고 사용자 판단 대기.
+
+### 미확인
+- (b) 실제 부착, (c) exec 관측: 사용자 tracefs 진단 + `sudo make test-privileged` 재실행 대기.
+
+## 2026-12-09 — 제출 양식 반영: PRD.md, DECISION.md, README.md, CLAUDE.md
+
+### 목표
+확정된 과제 제출 양식에 맞춰 루트 문서 4개를 준비한다. exec 수집 재검증(사용자 특권 테스트)은 별도로 유지.
+
+### 변경 파일
+| 파일 | 내용 |
+|---|---|
+| `PRD.md` (신규) | `agent-trace-PRD-en-comprehensive.pdf`(SHA-256 0710a359…9a23) 변환본. 머리말에 출처·도구·방식·한계 표시 |
+| `DECISION.md` (신규) | `docs/DECISIONS.md` 내용을 DEC-001~023으로 이관 + 새 항목(DEC-002, 008~016, 021~023). D-/P-/C- 대응표 포함 |
+| `docs/DECISIONS.md` | 맨 위에 "이관됨" 안내 1단락만 추가(내용 보존) |
+| `README.md` | PRD 대비 구현·미구현 표, 실제 재현한 명령과 결과로 재작성 |
+| `CLAUDE.md` (신규) | 이 과제의 작업·기록 규칙 |
+| `daemon/Makefile`, `daemon/src/bpf/exec_count.bpf.c` | 주석의 결정 참조를 `DECISION.md DEC-006/DEC-005`로 변경(WSL `sed -i`, 모드 유지 확인) |
+
+### PRD.md 변환 방법과 검증
+- 도구: Windows Python 3.11 + PyMuPDF 2.2, 스크립트 `pdf2md.py`(scratchpad, 저장소에 넣지 않음). 페이지별로 텍스트 블록과 `find_tables()` 표를 세로 위치 순으로 출력, 고정폭 블록은 코드 블록, 큰 글꼴은 제목.
+- 제거: 반복 머리글 "AGENT-TRACE / COMPREHENSIVE AI IMPLEMENTATION SPECIFICATION", 바닥글 "Version 3.0 • N"(페이지 표시는 `<!-- page N -->`로 유지).
+- 과정상 수정: (1) 머리글의 공백 폭이 달라 남음 → 정규식 `\s*`로 수정 (2) sed로 정규식을 고치다 백슬래시가 사라져 머리글·바닥글 58개씩 남은 판이 한 번 WSL에 복사됨 → 스크립트 수정 후 재생성해 덮어씀(직전에 Claude가 만든 파일) (3) 바닥글 구분자가 `•`(U+2022)여서 정규식에 추가.
+- 검증: PDF `get_text()`의 영숫자 단어(머리글·바닥글 제외) 24,664개 대비 PRD.md 누락 0. 추가분은 페이지 표시(`page` 57)와 코드 블록 표시(`text` 28) 등 변환 표식뿐.
+- 한국어 요약판(agent-trace_PRD.pdf, SHA-256 7bae4e37…3d88)은 변환하지 않음(DEC-016, 사용자 확인 필요).
+
+### 미실행 / 대기
+- 특권 재검증: 사용자 tracefs 진단(버퍼 보존 방식) + `sudo make test-privileged`.
+- clang-tidy-19 설치 후 lint.
+- 결정 대기: DEC-004, 012, 017~023.
+
+## 2026-12-09 — FEAT-001 특권 재검증 통과 (사용자 실행)
+
+### 사용자 실행 결과 (`~/agent-trace`, sudo)
+| 명령 | 결과 |
+|---|---|
+| `sudo make test-privileged` | `ExecCountProbeTest.RecordsExactlyOneExecForTrueChild` OK (25 ms), `[  PASSED  ] 1 test.` — 기대값 1 유지 |
+| `sudo build/daemon/agent-traced` | `agent-traced: info: probes attached` → Ctrl-C → `agent-traced: info: SIGINT received, exiting`, `echo $?` = 0 |
+
+### 구분 보고
+- (a) 빌드 성공: 검증됨(이전 항목).
+- (b) 실제 eBPF 부착: **검증됨** — `tp_btf/sched_process_exec` 부착 로그, 정상 종료 exit 0.
+- (c) exec 이벤트 관측: **검증됨(FEAT-001 범위)** — /bin/true 자식 TGID의 exec count == 1, 테스트 프로세스 자신은 0.
+- 세션 단위 실제 이벤트 수집(ring buffer, SQLite, 세션)은 아직 없음 — FEAT-003 이후.
+
+### 확인하지 못한 것
+- tracefs 진단(원인 확정) 결과는 받지 않음 → 원인은 D-5/DEC-005 수정 후 통과로 **간접** 확인.
+- 특권 실행 후 `find build -user root` 결과 미수신 → 다음 항목에서 확인됨(출력 없음).
+- `make lint-daemon`(clang-tidy-19 설치 대기), CI 실행(원격 없음).
+
+### 반영
+- DECISION.md DEC-005, DEC-010 Verification 갱신. README FEAT-001 상태와 특권 명령 결과 갱신.
+
+## 2026-12-09 — FEAT-001 남은 확인 + proto·범위 결정 반영
+
+- 사용자 실행: 특권 실행 후 `~/agent-trace`에서 `find build -user root` → 출력 없음. FEAT-001 acceptance("after it, find build -user root prints nothing") **검증됨**.
+- tracefs 진단은 생략(사용자 결정). PID 원인은 수정 후 테스트 통과로 간접 확인한 상태로 유지.
+- FEAT-001 남은 항목: `make lint-daemon`(clang-tidy-19 설치 대기), CI 실행(원격 없음).
+- DECISION.md: DEC-004 일부 승인(C-1, C-4 일부, C-5, C-6 일부, C-10~12), DEC-017 1단계 = RUN 통합 흐름. 완료 기준: 실제 실행 이벤트를 세션에 저장 → 로컬 대시보드 확인 → 종료한 세션 재조회.
+
+## 2026-12-09 — DEC-017 1단계(RUN) 데몬 쪽 구현
+
+### 목표
+실제 실행 이벤트를 세션에 저장하고 API로 다시 읽는 데몬 쪽 경로: proto → BPF 프로세스 훅 → 세션 레지스트리 → SQLite → gRPC(Unix 소켓, SO_PEERCRED).
+
+### 변경 파일
+| 파일 | 내용 |
+|---|---|
+| `proto/agenttrace/v1/daemon.proto` | 재구성 계약(DEC-003/004 승인분). 호환성 미검증 명시, 후속 번호(Event 20–23, 30–33, EventFilter 6) 비움 |
+| `proto/google/rpc/{status,error_details}.proto`, `proto/google/LICENSE`, `proto/README.md` | googleapis `c31bac38…` 원본, SHA-256·출처·Apache-2.0 기록(NOTICE 없음 확인: HTTP 404) |
+| `daemon/lib/kernel_abi/kernel_events.h` | 커널↔사용자 공간 이벤트 구조체 |
+| `daemon/src/bpf/process.bpf.c` | `tp_btf/sched_process_fork/exec/exit`, `members`·`drops`(per-CPU)·`events`(16 MB ring buffer) |
+| `daemon/src/probes/process_probe.*` | 스켈레톤, ring buffer poll, 멤버십·손실 맵 |
+| `daemon/lib/enrich/strings.*` | `\xHH` 이스케이프, argv 분리, 마스킹(REQ-STORE-3 + DEC-026), 셸 split/join |
+| `daemon/lib/store/{glob,store,writer}.*` | 글롭, SQLite 스키마·쿼리·페이징, 배치 writer |
+| `daemon/lib/session/{registry,procfs}.*` | 세션 수명주기, 프로세스 테이블, seq, 손실, UUIDv7, /proc 읽기 |
+| `daemon/src/api/service.*` | 승인된 6개 RPC, ErrorInfo 오류, Unix 소켓 리스너(SO_PEERCRED → fd별 UID) |
+| `daemon/src/main.cpp` | `--socket`, `--db`, PID 파일, 시작 시 INTERRUPTED 처리, 종료 처리 |
+| `daemon/Makefile` | protoc 생성 규칙(생성 코드는 경고 끔), libcore/libproto, grpc++/protobuf/sqlite3 링크, BPF `-Ilib` |
+| `daemon/tests/unit/{enrich,store,registry,api}_test.cpp`, `test_support.h` | 단위·소켓 통합 테스트 |
+| `daemon/tests/privileged/process_test.cpp` | 실제 커널 이벤트 RUN 세션 테스트(사용자 실행) |
+
+### 실행 결과 (일반 권한)
+| 명령 | 결과 |
+|---|---|
+| `make` | exit 0, 경고·오류 0 |
+| `make build-tests` | exit 0 |
+| `make test` | `[  PASSED  ] 39 tests.` |
+| `make fmt-check-daemon` | exit 0(`make fmt-daemon` 적용 후) |
+| `build/daemon/agent-traced` (비root) | 오류 1줄, exit 1 |
+| `agent-traced --bogus` / `--socket`(값 없음) | exit 2 |
+| `agent-traced --version` | exit 0 |
+
+- ListEvents 승인 조건 검증(`store_test.cpp`): `seq > after_seq`만 반환; 페이지 크기 1/4/5/23/100 무필터, 1/2/3/8/100 필터(type+path_glob)에서 "마지막 seq + has_more" 방식으로 끝까지 읽었을 때 중복·누락 없음; Loss는 어떤 필터에도 포함; 일치 건수가 페이지 크기의 배수일 때 빈 페이지 없음.
+- 소켓 통합 테스트(`api_test.cpp`): 실제 Unix 소켓 + SO_PEERCRED UID, NOT_OWNER/SESSION_NOT_FOUND/INVALID_ARGUMENT/PROCESS_IDENTITY_MISMATCH가 `google.rpc.ErrorInfo`(domain agenttrace)로 전달, StreamEvents가 진행 중 이벤트를 받고 세션 종료 후 OK로 끝남, 종료 세션 재조회(GetSession/ListEvents) 가능.
+- 과정 중 수정: `kernel_events.h` 첫 줄 주석의 `/*` 중첩(-Werror=comment); 마스킹 테스트 기대값 1건(소문자 뒤 AWS 키는 마스킹하는 것이 맞음 → 대문자 연속 사례로 교체); `sh -c` 문자열 안 비밀값 미마스킹 발견 → DEC-026.
+
+### 미실행 / 대기
+- 특권: `sudo make test-privileged`(새 `ProcessProbeTest.RunSessionRecordsTheProcessTree` 포함), `sudo build/daemon/agent-traced` 실제 기동. BPF verifier 통과 여부는 이 실행에서 처음 확인된다.
+- monitor(Rust `agent-trace run`, `monitor`, 대시보드): DEC-019(버전), DEC-028(GetDaemonStatus) 결정 대기. Rust 도구 미설치.
+- `make lint-daemon`: clang-tidy-19 설치 대기.
+
+## 2026-12-09 — 1단계 특권 테스트 통과 (사용자 실행)
+
+`~/agent-trace`에서 `sudo make test-privileged`:
+
+| 테스트 | 결과 |
+|---|---|
+| `ExecCountProbeTest.RecordsExactlyOneExecForTrueChild` | OK (27 ms) |
+| `ProcessProbeTest.RunSessionRecordsTheProcessTree` | OK (62 ms) |
+| 합계 | `[  PASSED  ] 2 tests.` |
+
+실제 커널에서 확인된 것(ProcessProbeTest 단언 기준):
+- `process.bpf.c`의 세 프로그램(`tp_btf/sched_process_fork/exec/exit`)이 WSL 2 kernel 6.18 verifier를 통과해 로드·부착됨.
+- RUN 세션: 일시정지한 자식을 StartSession으로 등록 → 해제 후 실행된 이벤트가 seq 1–5로 기록. (1) 루트의 exec `/bin/sh`가 세션의 첫 프로세스 이벤트(REQ-SESS-1), 루트 ProcessRef가 /proc 값과 일치 (2) 하위 프로세스 생성(부모 = 루트) — 멤버십이 fork로 상속됨 (3) 하위 프로세스 exec `/bin/true`, argv `--token=***`로 마스킹 (4) 하위 종료 코드 0 (5) 루트 종료 코드 3.
+- 세션이 마지막 프로세스 종료로 ENDED, event_count 5, 손실 0, incomplete false. command_line 마스킹 확인.
+- 이 테스트는 레지스트리까지(저장소·gRPC 제외)를 실제 커널로 검증. SQLite 저장과 소켓 API는 단위·통합 테스트(일반 권한)로 검증됨. 데몬 실제 기동(소켓 리스닝·종료)은 사용자가 별도 확인 예정.
+
+## 2026-12-09 — 새 데몬 실제 기동·종료 확인 (사용자 실행) + 일반 권한 확인
+
+사용자 실행(`~/agent-trace`, sudo):
+| 명령 | 결과 |
+|---|---|
+| `sudo make test-privileged` | 2개 통과(위 항목과 같은 결과) |
+| `sudo build/daemon/agent-traced` | `agent-traced: info: probes attached; listening on /run/agent-trace/agent-trace.sock` |
+| Ctrl+C | `agent-traced: info: SIGINT received, exiting`, `echo $?` = 0 |
+
+Claude 일반 권한 확인(종료 후):
+- `find build -user root` → 출력 없음.
+- `/run/agent-trace/` → 0755 root, **비어 있음**: 종료 시 소켓과 PID 파일이 제거됨(계약 "removes the socket and PID file").
+- `/var/lib/agent-trace/` → `drwx------ root root`, 일반 사용자 목록 조회 거부(Permission denied). DB 파일 모드 0600은 일반 권한으로 확인할 수 없음(필요 시 `sudo ls -l /var/lib/agent-trace/`).
+
+미확인: 실행 중 소켓 모드 0666(실행 중 `ls -l` 미수행), 실제 데몬을 통한 RUN 세션(다음 단계: Rust CLI).
+
+## 2026-12-09 — 모니터(Rust CLI·서버·대시보드) 1차 구현, UI 확인(가짜 데몬)
+
+구현(`monitor/` 워크스페이스, DEC-019 버전):
+- `daemon-client`: `proto/`에서 tonic 코드 생성(build.rs, 시스템 protoc), Unix 소켓 연결(`AGENT_TRACE_SOCKET`, 기본 `/run/agent-trace/agent-trace.sock`), ErrorInfo reason 해석.
+- `api-types`: 내부 HTTP API JSON 타입. `server`: axum, 127.0.0.1 전용, Host 검사·POST Origin 검사, 데몬 미연결 시 503 `DAEMON_UNAVAILABLE`, dx 빌드 결과를 rust-embed로 내장.
+- `cli`(`agent-trace`): `run`(PATH 해석 127/126, 데몬 확인 125, 일시정지 helper 등록 후 exec, SIGTERM/SIGHUP 전달, 자식 종료 코드로 종료), `monitor [--port 8730] [--no-open]`, `stop <id>`, `daemon status`.
+- `dashboard`: Dioxus 0.7 web. 세션 목록(5초 갱신), 세션 상세 타임라인(활성 세션은 1초마다 ListEvents after_seq로 이어 읽기, 종료 세션은 저장 기록 1회 읽기), 유형·프로세스·경로 필터, 손실 표시, 라이트/다크 테마.
+- 시작 전 확인(사용자 요청): `cli/src/main.rs`, `dashboard/src/main.rs`는 `fn main() {}`(13바이트), lib.rs들은 빈 줄(1바이트)뿐인 초기 골격이었음 → 보존할 구현 없음.
+
+빌드·테스트(일반 권한):
+| 명령 | 결과 |
+|---|---|
+| `make` | exit 0, 경고 0. `dx build --platform web --release` 포함(첫 실행 시 dx가 wasm-opt를 GitHub에서 내려받음) |
+| `make test` | exit 0, 데몬 40/40, 모니터 Rust 15/15 |
+| `make lint-monitor` / `make -C monitor fmt-check` | exit 0 / exit 0 |
+| `agent-trace run -- no-such-cmd-xyz` | exit 127 |
+| 데몬 없이 `run -- true` / `daemon status` / `monitor` | exit 125 / 3 / 1 |
+| `find build -user root` | 출력 없음 |
+
+수정한 빌드 오류: clippy `unnecessary closure`(then → then_some), `collapsible_if`(let-chain), 미사용 의존성 thiserror·anyhow 제거, 최상위 Makefile에 `monitor`가 .PHONY가 아니어서 "up to date"로 건너뜀 → .PHONY 추가. 가짜 데몬 예제의 Event 초기화에 `alerts` 필드 누락 → `..Default::default()`.
+
+UI 확인 — **가짜 데몬, 예시 데이터. 실제 수집 검증 아님**:
+- `daemon-client/examples/fake_daemon.rs`(`test-support` feature에서만 빌드, CLI 바이너리에 포함 안 됨)가 고정된 종료 세션 1개·이벤트 5개를 제공.
+- 소켓은 `mktemp -d`로 만든 `/tmp/agent-trace-fake.PERwQL/fake.sock`, 모니터는 `127.0.0.1:8731`(`ss`: `127.0.0.1:8731 LISTEN`, pid 59743).
+- Windows Chrome에서 `http://127.0.0.1:8731/`: 세션 목록 1행(ended, 5 events, loss none), 상세 페이지에서 exec/process created/exit 5행 타임라인과 마스킹된 `--token=***` 표시 확인.
+- 종료: 저장한 PID(59743)가 해당 모니터인지 `/proc/<pid>/cmdline`으로 확인한 뒤 그 PID만 종료 → trap이 가짜 데몬 종료·임시 디렉터리 삭제. 이후 `pgrep` 결과 남은 테스트 프로세스 없음, `/run/agent-trace` 비어 있음.
+
+미확인: 실제 데몬으로 `agent-trace run` → 브라우저 표시, 종료 세션 재열람(사용자 sudo 실행 필요), 필터 UI 조작, 다크 테마 화면.
+
+## 2026-12-09 — DEC-017 1단계 실제 데몬 E2E 검증(RUN → 브라우저 → 재시작 후 재조회)
+
+환경: 사용자가 Ubuntu 창에서 `sudo build/daemon/agent-traced` 실행. Claude는 일반 권한으로 모니터·RUN 실행.
+- `agent-trace daemon status` → `daemon running: version 0.0.0-dev, API v1, 0 active session(s), tracing available`, exit 0.
+- 실행 중 `ls -l /run/agent-trace/` → `srw-rw-rw- root agent-trace.sock`, `-rw------- root agent-traced.pid` (DEC-027 소켓 0666 확인).
+- `agent-trace monitor --no-open` → `dashboard at http://127.0.0.1:8730/`.
+
+RUN(가짜 민감값만 사용):
+`agent-trace run -- sh -c 'ls /tmp >/dev/null; /bin/true --token=fake-secret-value; sleep 30; exit 3'`
+- 세션 `01a259e2-66e1-7097-b4c9-4a4097c4bba9`, exit 3.
+- 저장 기록(API 조회): ended, 11 events, loss none. sh exec / ls created·exec·exit 0 / `/bin/true --token=***` created·exec·exit 0 / sleep created·exec·exit 0 / sh exit 3. `command_line`도 `--token=***`.
+- 사용자 확인(Chrome): 상세 화면 이벤트 11건, `/bin/true` 인자 `--token=***` 마스킹, 루트 exit code 3. 데몬 재시작 후 같은 URL 새로고침 → 같은 종료 세션과 이벤트 11건.
+
+발견한 버그와 수정: 위 RUN의 CLI 요약이 `active: 9 events`, `2 processes still running`으로 출력됨(데몬이 마지막 exit 이벤트를 기록하기 전 상태). 원인: 요약 대기 조건이 `live_process_count > 1`이면 바로 멈춤. 수정(`cli/src/run.rs`): 세션이 ACTIVE가 아니거나 루트의 ProcessExit 이벤트가 저장될 때까지 최대 2 s 대기. clippy `clone_on_copy` 수정 후 `make -C monitor lint` exit 0, `make monitor` exit 0, `make test-monitor` exit 0.
+
+최종 빌드 재검증: `agent-trace run -- sh -c '/bin/true --token=fake-secret-value; sleep 1; exit 3'`
+→ 세션 `01a259e9-2191-7f06-962a-a81c44abd46b`, 요약 `ended: 8 events, 0 alerts (0 critical), loss: none`, exit 3. 이벤트 8건(`/bin/true --token=***` 포함). `find build -user root` 출력 없음.
+
+데몬 종료 관측(사용자): 이번 종료에서 `SIGINT received, exiting` 메시지와 종료 코드 130 관측. Ctrl+C를 여러 번 눌렀음. 원인은 확인하지 않음(이전 1회 Ctrl+C 종료는 exit 0).

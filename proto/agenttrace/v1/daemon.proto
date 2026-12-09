@@ -1,0 +1,237 @@
+// CON-daemon-api v1: agent-traced <-> agent-trace.
+//
+// RECONSTRUCTED FILE. The original proto/agenttrace/v1/daemon.proto was not
+// supplied with the PRD (DECISION.md DEC-002, DEC-003). This file is rebuilt
+// from the "Data types" excerpt and the operation table of CON-daemon-api in
+// PRD.md:
+//   - Names, field numbers and types shown in the excerpt are kept unchanged.
+//   - Numbers and types the excerpt omits follow DECISION.md DEC-004 (C-1:
+//     next free number in each message, in order). Numbers the excerpt
+//     assigns to later fields (Event.body 20-23 and 30-33) are left unused.
+//   - Wire compatibility with the original file: UNVERIFIED.
+//   - Not defined yet (deferred in DEC-004, additive within v1 when added):
+//     ListProcesses/ProcessInfo,
+//     ListOpenFiles/OpenFile, StreamAlerts, per-severity alert counts on
+//     Session, EventFilter.include_descendants, file and network event bodies.
+//
+// Process identity: ProcessRef.pid is the PID in agent-traced's PID namespace
+// (DEC-005); start_time_ticks is field 22 of /proc/<pid>/stat there.
+//
+// Strings taken from the system (paths, argv, cwd, command_line) are UTF-8:
+// each byte that is not part of valid UTF-8 becomes \xHH (uppercase hex) and
+// a backslash becomes \\.
+//
+// Errors: a gRPC status whose details hold one google.rpc.ErrorInfo with
+// domain "agenttrace" and a reason from the contract's error table. Metadata
+// keys: PROCESS_IN_SESSION -> "session_id"; SLOW_CONSUMER -> "last_seq".
+
+syntax = "proto3";
+
+package agenttrace.v1;
+
+service DaemonService {
+  // Version, API version ("v1"), start time, boot time (to convert
+  // start_time_ticks to wall time), active own sessions, whether tracing is
+  // available. Used by `daemon status` and as the readiness probe.
+  // Added by DECISION.md DEC-028 (C-3).
+  rpc GetDaemonStatus(GetDaemonStatusRequest) returns (DaemonStatus);
+  // Registers a process and starts tracing it. RUN: the paused helper of
+  // `agent-trace run`. Returns only after the process is registered in the
+  // kernel. Errors: NOT_OWNER, PROCESS_NOT_FOUND, PROCESS_IDENTITY_MISMATCH,
+  // PROCESS_IN_SESSION, TRACING_UNAVAILABLE, INVALID_ARGUMENT.
+  rpc StartSession(StartSessionRequest) returns (Session);
+  // Idempotent; never signals processes. Errors: NOT_OWNER, SESSION_NOT_FOUND.
+  rpc StopSession(StopSessionRequest) returns (Session);
+  // Own sessions only (all for root), newest first.
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+  // Errors: NOT_OWNER, SESSION_NOT_FOUND.
+  rpc GetSession(GetSessionRequest) returns (Session);
+  // Stored events with seq > after_seq, in seq order. Errors: NOT_OWNER,
+  // SESSION_NOT_FOUND, INVALID_ARGUMENT.
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+  // Stored events with seq > after_seq, then live events, no gap or
+  // duplicate; completes with OK after the last event of an ended session.
+  // Errors: NOT_OWNER, SESSION_NOT_FOUND, SLOW_CONSUMER.
+  rpc StreamEvents(StreamEventsRequest) returns (stream Event);
+}
+
+message ProcessRef {
+  uint32 pid = 1;
+  uint64 start_time_ticks = 2;  // /proc/<pid>/stat field 22; pid + this = identity
+}
+
+enum SessionKind {
+  SESSION_KIND_UNSPECIFIED = 0;
+  SESSION_KIND_RUN = 1;
+  SESSION_KIND_WATCH = 2;
+}
+
+enum SessionStatus {
+  SESSION_STATUS_UNSPECIFIED = 0;
+  SESSION_STATUS_ACTIVE = 1;
+  SESSION_STATUS_ENDED = 2;
+  SESSION_STATUS_STOPPED = 3;
+  SESSION_STATUS_INTERRUPTED = 4;
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARN = 2;
+  SEVERITY_CRITICAL = 3;
+}
+
+// One value per Event.body kind. Grouping into process / file / network is
+// done by the user interface.
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  EVENT_TYPE_PROCESS_CREATED = 1;
+  EVENT_TYPE_PROCESS_EXEC = 2;
+  EVENT_TYPE_PROCESS_EXIT = 3;
+  EVENT_TYPE_FILE_OPEN = 4;
+  EVENT_TYPE_FILE_CLOSE = 5;
+  EVENT_TYPE_FILE_IO = 6;
+  EVENT_TYPE_FILE_CHANGE = 7;
+  EVENT_TYPE_TCP = 8;
+  EVENT_TYPE_UDP = 9;
+  EVENT_TYPE_DNS = 10;
+  EVENT_TYPE_UNIX_CONNECT = 11;
+  EVENT_TYPE_LOSS = 12;
+}
+
+message Session {
+  string id = 1;  // opaque, unique
+  SessionKind kind = 2;
+  SessionStatus status = 3;
+  uint32 owner_uid = 4;
+  ProcessRef root = 5;
+  string command_line = 6;  // masked
+  int64 started_at_unix_ns = 7;
+  int64 ended_at_unix_ns = 8;  // 0 while ACTIVE
+  uint64 event_count = 9;
+  uint64 alert_count = 10;
+  uint64 lost_event_count = 11;
+  bool incomplete = 12;  // any known loss or INTERRUPTED
+  uint32 live_process_count = 13;
+  bool joined_existing = 14;  // StartSession(RUN) joined an outer session
+}
+
+message Alert {
+  string rule_id = 1;
+  string description = 2;
+  Severity severity = 3;  // INFO | WARN | CRITICAL
+  string session_id = 4;
+  uint64 event_seq = 5;
+  int64 time_unix_ns = 6;
+}
+
+message Event {
+  string session_id = 1;
+  uint64 seq = 2;  // per session, strictly increasing, starts at 1
+  int64 time_unix_ns = 3;
+  ProcessRef process = 4;
+  uint32 tid = 5;
+  repeated Alert alerts = 6;
+  oneof body {
+    ProcessCreated process_created = 10;
+    ProcessExec process_exec = 11;
+    ProcessExit process_exit = 12;
+    // 20-23 (file) and 30-33 (network) are assigned by the contract to
+    // bodies not defined yet.
+    Loss loss = 40;
+  }
+}
+
+message ProcessCreated {
+  ProcessRef parent = 1;
+  bool existing_at_attach = 2;  // true: a /proc snapshot, not an observed event
+}
+
+message ProcessExec {
+  string path = 1;
+  repeated string argv = 2;  // masked
+  string cwd = 3;
+  bool existing_at_attach = 4;
+  bool path_truncated = 5;
+  bool argv_truncated = 6;
+}
+
+message ProcessExit {
+  oneof status {
+    int32 exit_code = 1;
+    int32 signal = 2;
+  }
+}
+
+message Loss {
+  uint64 dropped = 1;  // events dropped since the previous Loss event
+}
+
+// Set fields combine with AND; values within `types` with OR; empty =
+// everything. Loss events are delivered whatever the filter.
+message EventFilter {
+  repeated EventType types = 1;
+  ProcessRef process = 2;
+  string path_glob = 3;
+  string domain_glob = 4;
+  bool alerts_only = 5;
+  // 6 is reserved by the contract changelog for include_descendants.
+}
+
+message GetDaemonStatusRequest {}
+
+message DaemonStatus {
+  string version = 1;                // agent-traced version
+  string api_version = 2;            // "v1"
+  int64 started_at_unix_ns = 3;      // daemon start
+  int64 boot_time_unix_ns = 4;       // wall time = this + start_time_ticks * 1e9 / CLK_TCK
+  uint32 active_session_count = 5;   // ACTIVE sessions of the caller (all for root)
+  bool tracing_available = 6;        // probes loaded and not shutting down
+}
+
+message StartSessionRequest {
+  SessionKind kind = 1;
+  uint32 pid = 2;
+  uint64 expected_start_time_ticks = 3;
+  string command_line = 4;  // RUN: the wrapped argv, shell-quoted
+}
+
+message StopSessionRequest {
+  string session_id = 1;
+}
+
+message GetSessionRequest {
+  string session_id = 1;
+}
+
+message ListSessionsRequest {
+  repeated SessionStatus statuses = 1;  // empty = all
+  int64 started_after_unix_ns = 2;      // 0 = no limit
+  int64 started_before_unix_ns = 3;     // 0 = no limit
+  uint32 page_size = 4;                 // 0 = 500; above 5000 clamped to 5000
+  string page_token = 5;                // from next_page_token; empty = first page
+}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+  string next_page_token = 2;  // empty = no more pages
+}
+
+// Next page: after_seq = seq of the last returned event, while has_more.
+message ListEventsRequest {
+  string session_id = 1;
+  EventFilter filter = 2;
+  uint64 after_seq = 3;
+  uint32 page_size = 4;  // 0 = 500; above 5000 clamped to 5000
+}
+
+message ListEventsResponse {
+  repeated Event events = 1;
+  bool has_more = 2;  // more events matching the filter with a higher seq
+}
+
+message StreamEventsRequest {
+  string session_id = 1;
+  EventFilter filter = 2;
+  uint64 after_seq = 3;
+}

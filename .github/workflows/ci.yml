@@ -1,0 +1,31 @@
+# Runs exactly the README "Development environment" and "Build" commands.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  daemon:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install packages (README)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make g++ clang llvm clang-format clang-tidy clang-tidy-19 bear \
+            pkg-config libelf-dev zlib1g-dev libcap-dev libgrpc++-dev protobuf-compiler-grpc \
+            libprotobuf-dev protobuf-compiler libsqlite3-dev libtomlplusplus-dev libgtest-dev
+
+      - run: make
+      - run: make test
+      - run: make fmt-check-daemon
+      - run: make lint-daemon
+      - run: make build-tests
+      - run: sudo make test-privileged
+
+      - name: No root-owned build outputs
+        run: test -z "$(find build -user root -print -quit)"

@@ -1,0 +1,38 @@
+:root {
+  --bg: #ffffff; --fg: #1d2330; --muted: #5d6675; --line: #dde1e8; --panel: #f5f7fa;
+  --accent: #2459c9; --ok: #1d7f45; --warn: #a65d00; --bad: #b42318;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+:root[data-theme="dark"] {
+  --bg: #14171d; --fg: #e3e7ee; --muted: #9aa3b2; --line: #2c323d; --panel: #1b1f27;
+  --accent: #7aa2ff; --ok: #5fcf8e; --warn: #f0b45a; --bad: #ff8a80;
+}
+body { margin: 0; background: var(--bg); color: var(--fg); }
+a { color: var(--accent); }
+.top { display: flex; gap: 16px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.brand { font-weight: 700; text-decoration: none; color: var(--fg); }
+.daemon { flex: 1; color: var(--muted); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+main { padding: 16px 20px; }
+h1 { font-size: 18px; margin: 8px 0; word-break: break-all; }
+button, select, input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; }
+button { cursor: pointer; }
+button.stop { border-color: var(--bad); color: var(--bad); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; font-size: 13px; }
+.details { word-break: break-all; }
+tr.row { cursor: pointer; } tr.row:hover { background: var(--panel); }
+.badge { padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; font-size: 12px; }
+.badge.active { color: var(--accent); } .badge.ended { color: var(--ok); }
+.badge.stopped, .badge.interrupted { color: var(--warn); }
+.loss { color: var(--warn); font-weight: 600; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.error { color: var(--bad); }
+.facts { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; color: var(--muted); }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 14px 0 6px; }
+.kind { font-weight: 600; }
+tr.ev.loss td { background: color-mix(in srgb, var(--warn) 14%, transparent); }

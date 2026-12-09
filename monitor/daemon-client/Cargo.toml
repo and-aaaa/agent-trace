@@ -1,0 +1,31 @@
+[package]
+name = "daemon-client"
+description = "CON-daemon-api client: generated tonic code, Unix-socket connector, error reasons"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hyper-util.workspace = true
+prost.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+tonic-types.workspace = true
+tower.workspace = true
+
+[features]
+# A tonic server of the same proto, for tests against a fake daemon.
+test-support = []
+
+[build-dependencies]
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+tokio-stream = { version = "0.1.18", features = ["net"] }
+
+# UI check only: serves fixed sample data, never real kernel events.
+[[example]]
+name = "fake_daemon"
+required-features = ["test-support"]

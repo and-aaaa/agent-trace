@@ -1,0 +1,33 @@
+# agent-trace monitor: the whole Rust client (CLI, local server, dashboard).
+# Versions: DECISION.md DEC-019; exact versions are locked in Cargo.lock.
+[workspace]
+resolver = "3"
+members = ["api-types", "daemon-client", "server", "cli", "dashboard"]
+
+[workspace.package]
+edition = "2024"
+version = "0.0.0-dev"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+dioxus = "0.7.10"
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+nix = { version = "0.32.0", features = ["fs", "signal", "process"] }
+prost = "0.14.6"
+rust-embed = { version = "8.14.0", features = ["interpolate-folder-path"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+shlex = "2.0.1"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "process", "sync"] }
+tonic = "0.14.9"
+tonic-prost = "0.14.9"
+tonic-prost-build = "0.14.9"
+tonic-types = "0.14.9"
+tower = { version = "0.5.3", features = ["util"] }
+webbrowser = "1.2.8"
+
+[profile.release]
+strip = "debuginfo"

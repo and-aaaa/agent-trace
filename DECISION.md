@@ -1,0 +1,390 @@
+# DECISION
+
+이 과제의 결정 기록 원본이다(2026-12-09부터 이 파일이 기준). `docs/DECISIONS.md`의 내용을 보존해 옮겼고, 그 파일의 D-/P- 번호와 `docs/PROTO_RECONSTRUCTION.md`의 C- 번호는 아래 대응표로 추적한다.
+
+기록 대상: PRD의 누락·모호함·충돌·예외 처리, 기술 제약으로 달라진 요구사항, Claude가 가정해 정한 기능·구현 방식. 일반적인 빌드 오류 수정과 테스트 출력은 `docs/DEV_LOG.md`에 남긴다.
+
+## 필드와 상태 정의
+
+| 필드 | 뜻 |
+|---|---|
+| Decision ID | `DEC-NNN` |
+| Related Requirement | PRD 위치(`PRD.md` 기준 Part/섹션, 원문 문서명) 또는 REQ/NFR/FEAT ID |
+| Issue | 무엇이 누락·모호·충돌하는가, 또는 어떤 제약이 생겼는가 |
+| Options | 검토한 선택지 |
+| Decision | 선택한 답 |
+| Reason | 이유 |
+| Impact | 영향받는 요구사항·파일·일정 |
+| Decided by | `사용자`(개발 과정에서 사용자가 결정) / `Claude 가정`(Claude가 정하고 기록, 사용자 확인 전) / `미결정` |
+| Status | PRD 작성자 관점의 상태. `확인 대기` = 결정은 되었고 PRD 작성자 사후 검토 전. `결정 대기` = 사용자 결정 전 |
+| Verification | 구현 검증 결과(별도). `검증됨` / `검증 대기` / `해당 없음` + 근거(DEV_LOG 항목) |
+
+PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조건) 결정된 항목은 모두 `확인 대기`다.
+
+## 이전 번호 대응표
+
+| 이전 ID | 출처 | DEC |
+|---|---|---|
+| D-1 | docs/DECISIONS.md | DEC-001 |
+| D-2 | docs/DECISIONS.md | DEC-003 |
+| D-3 (=P-7) | docs/DECISIONS.md | DEC-007 |
+| D-4 (=P-5의 clang-tidy 부분) | docs/DECISIONS.md | DEC-006 |
+| D-5 (=P-10) | docs/DECISIONS.md | DEC-005 |
+| P-1 | docs/DECISIONS.md (D-1로 확정) | DEC-001 |
+| P-2 | docs/DECISIONS.md (D-2로 확정) | DEC-003 |
+| P-3 | docs/DECISIONS.md | DEC-017 |
+| P-4 | docs/DECISIONS.md | DEC-018 |
+| P-5 (Rust, dx, crate) | docs/DECISIONS.md | DEC-019 |
+| P-6 | docs/DECISIONS.md | DEC-012 |
+| P-8 | docs/DECISIONS.md | DEC-020 |
+| P-9, C-1 ~ C-12 | docs/DECISIONS.md, docs/PROTO_RECONSTRUCTION.md | DEC-004 (항목별 C 번호 유지) |
+
+## 요약
+
+| ID | 제목 | Decided by | Status | Verification |
+|---|---|---|---|---|
+| DEC-001 | Linux 개발·검증 환경 = WSL 2 Ubuntu 24.04 | 사용자 | 확인 대기 | 검증됨(환경) |
+| DEC-002 | PRD가 참조하는 원본 파일 누락 → PDF를 유일한 원문으로 사용 | 사용자 | 확인 대기 | 해당 없음 |
+| DEC-003 | proto를 PDF 발췌본에서 재구성 | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-004 | 재구성 proto의 미기재 부분(C-1~C-12) | 사용자(일부) | 확인 대기(일부) / 결정 대기(C-2,3,7,8,9) | 검증 대기 |
+| DEC-005 | "host PID namespace" = agent-traced의 PID namespace | 사용자 | 확인 대기 | 검증됨(FEAT-001 exec) |
+| DEC-006 | lint는 clang-tidy-19 | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-007 | 작업 사본 = WSL `~/agent-trace` | 사용자 | 확인 대기 | 검증됨 |
+| DEC-008 | FEAT-000을 사용자+Claude가 수행, protoc 검사 보류 | 사용자 | 확인 대기 | 일부 검증됨 |
+| DEC-009 | libbpf v1.8.0 / bpftool v7.8.1 고정 | Claude 가정 | 확인 대기 | 검증됨(빌드) |
+| DEC-010 | exec 훅으로 `tp_btf/sched_process_exec` 사용 | Claude 가정 | 확인 대기 | 검증됨(부착·관측) |
+| DEC-011 | agent-traced에서 libbpf 자체 출력 끔 | Claude 가정 | 확인 대기 | 검증됨 |
+| DEC-012 | BPF LICENSE 문자열(프로젝트 라이선스) | 미결정 | 결정 대기 | — |
+| DEC-013 | FEAT-001 스펙 문구의 구현 해석 | Claude 가정 | 확인 대기 | 검증됨(일부 대기) |
+| DEC-014 | 특권 테스트는 root가 아니면 실패(skip 아님) | Claude 가정 | 확인 대기 | 검증됨 |
+| DEC-015 | 과제 제출 문서가 FEAT Scope Lock 밖 | 사용자 | 확인 대기 | 해당 없음 |
+| DEC-016 | PRD.md 변환 대상·방식 | Claude 가정 | 확인 대기 | 검증됨 |
+| DEC-017 | 제출 범위: 1단계 = RUN 통합 흐름 | 사용자(1단계) | 확인 대기 / 결정 대기(최종) | 검증됨(1단계) |
+| DEC-018 | FEAT-002~020 스펙/Scope Lock 부재 | 미결정 | 결정 대기 | — |
+| DEC-019 | Rust·dx·crate 버전 | 사용자 | 확인 대기 | 검증됨(빌드) |
+| DEC-020 | 원본 PDF 커밋 여부 | 미결정 | 결정 대기 | — |
+| DEC-021 | 제출 목록의 루트 `src/` vs `daemon/`·`monitor/` 구조 | 미결정 | 결정 대기 | — |
+| DEC-022 | 한국어 요약판 "멈추기 확인 창"(그림 9) | 미결정 | 결정 대기 | — |
+| DEC-023 | 커밋 전 파일 모드 정리 | 미결정 | 결정 대기 | — |
+| DEC-024 | 이번 단계 StartSession(WATCH)은 UNIMPLEMENTED | Claude 가정 | 확인 대기 | 검증됨(단위) |
+| DEC-025 | 데몬 내부 구조 단순화(락, 스트림, cwd, processes 테이블) | Claude 가정 | 확인 대기 | 일부 검증됨 |
+| DEC-026 | argv 마스킹을 한 인자 안의 옵션 형태까지 확장 | 사용자 | 확인 대기 | 검증됨(단위·특권) |
+| DEC-027 | `--socket` 변경 시 PID 파일 위치, `--db` 옵션 | Claude 가정 | 확인 대기 | 검증됨(일부) |
+| DEC-028 | `run` 핸드셰이크의 GetDaemonStatus(C-3) | 사용자 | 확인 대기 | 검증됨(단위) |
+
+---
+
+### DEC-001. Linux 개발·검증 환경 (이전 D-1, P-1)
+- **Related Requirement:** product.md Constraints("Linux only", "minimum kernel 5.15", "owner's development environment (WSL2, kernel 6.18) exposes BTF"); architecture.md FEAT-000; REQ-BUILD-1.
+- **Issue:** 작업 PC는 Windows 11 Home이고 WSL이 설치되어 있지 않아 실제 eBPF 수집을 할 수 없었다.
+- **Options:** (A) 이 PC에 WSL 2 + Ubuntu 24.04 (B) 별도 Linux 머신/VM (C) GitHub Actions에서만 검증.
+- **Decision:** A.
+- **Reason:** PRD에 적힌 사용자 개발 환경과 같고, 릴리스 대상(Ubuntu 24.04 x86_64)과도 같다.
+- **Impact:** 모든 빌드·특권 테스트 실행 위치. WSL 특유의 PID namespace 차이(DEC-005) 발생.
+- **Decided by:** 사용자 (관리자 권한 설치도 사용자가 수행)
+- **Status:** 확인 대기
+- **Verification:** 검증됨(환경) — DEV_LOG "FEAT-000 1단계": Ubuntu 24.04.5, x86_64, kernel 6.18.58.1-microsoft-standard-WSL2, `/sys/kernel/btf/vmlinux` 존재, CONFIG_BPF_SYSCALL/DEBUG_INFO_BTF/BPF_EVENTS=y. 실제 부착은 DEC-005·FEAT-001 특권 테스트로 별도 검증.
+
+### DEC-002. PRD가 참조하는 원본 파일 누락
+- **Related Requirement:** PRD 표지("Source baseline: all nine Markdown documents supplied in docs.zip"), Appendix C, Part 11.2(root/module CLAUDE.md 읽기), daemon.md·monitor.md "Code conventions ... [daemon/CLAUDE.md]", REQ-ALERT-4(`packaging/rules.toml`).
+- **Issue:** 저장소에 `docs/*.md` 9개(docs.zip), `CLAUDE.md` 3개(root, daemon, monitor), `proto/`, `packaging/rules.toml`이 없다. PRD는 이 파일들을 상세 동작의 기준으로 삼는다.
+- **Options:** (A) 원본 요청 (B) 제공된 PDF를 유일한 원문으로 사용하고 빠진 부분은 이 파일에 기록.
+- **Decision:** B. 과제 조건상 PRD 작성자와 소통할 수 없으므로 (A)는 제외. PDF 부록에 실린 원문 9개 문서를 원문으로 본다. 루트 `CLAUDE.md`는 원본 harness가 아니라 이 과제용 작업 규칙으로 새로 쓴다. `daemon/CLAUDE.md`, `monitor/CLAUDE.md`의 코딩 규칙은 PDF에 실린 범위(FEAT-001 도구 설정, daemon.md 기술 스택)만 따른다.
+- **Reason:** 사용자 결정(과제 조건).
+- **Impact:** proto(DEC-003, DEC-004), 기본 규칙 파일(FEAT-013 전에 내용 결정 필요), 코딩 규칙 세부.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 해당 없음
+
+### DEC-003. proto를 PDF 발췌본에서 재구성 (이전 D-2, P-2)
+- **Related Requirement:** PRD Part 7.1, CON-daemon-api "Transport and identity"(.proto가 이름·field number의 규범, 문서의 Data types는 "Abridged excerpt"), Change protocol("Implementers never edit this document or proto/ ... The owner decides"), architecture 결정 로그(".proto written by the facilitator with the contract, before any implementation"; "FEAT-002 and FEAT-004 need it before FEAT-005"), FEAT-000 protoc 검사.
+- **Issue:** 규범 계약 `proto/agenttrace/v1/daemon.proto`와 `proto/google/rpc/*.proto`가 없다.
+- **Options:** (A) 원본 요청 (B) PDF에서 재구성 후 사용자 승인으로 확정 (C) gRPC 생략(스택 변경).
+- **Decision:** B. 규칙: (1) 재구성본임을 파일 머리 주석과 DEV_LOG에 명시 (2) PDF에 이름·번호가 있는 항목(ProcessRef, SessionKind, SessionStatus, Session 1–14, Event 1–6 및 body 10–12/20–23/30–33/40, Alert 1–6, EventFilter 1–5, 오류 reason 표)은 그대로 (3) 미기재 부분은 DEC-004에서 결정 후 확정 (4) `google/rpc` 파일은 googleapis 원본을 수정 없이 넣고 출처 commit 기록 (5) 사용자가 계약 승인자(owner) 역할, 확정 후 변경은 v1 additive 규칙.
+- **Reason:** 사용자 결정(과제 조건상 원본 요청 불가).
+- **Impact:** FEAT-000 protoc 검사, CON-daemon-api 전체, FEAT-002/004/005/006/015 이후, REQ-SESS-*, REQ-CLI-*, REQ-DASH-*. 재구성본은 원본과의 wire 호환을 주장하지 않는다.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증 대기 — `protoc -I proto --descriptor_set_out=/dev/null ...`, C++/Rust 코드 생성 빌드, 계약 테스트, PDF 발췌와의 field number 대조표.
+
+### DEC-004. 재구성 proto의 미기재 부분 (이전 P-9, C-1 ~ C-12)
+- **Related Requirement:** CON-daemon-api Operations·Data types·Error contract, daemon.md 저장소 스키마, monitor.md HTTP API, 계약 changelog.
+- **Issue:** PDF 발췌에 DaemonStatus·요청/응답 메시지·body 메시지 필드·enum 값·ProcessInfo·OpenFile 등의 번호와 타입이 없다.
+- **Options / 추천:** 항목별 상세는 `docs/PROTO_RECONSTRUCTION.md`(C 번호 유지).
+  | C | 내용 | 추천 |
+  |---|---|---|
+  | C-1 | 미기재 필드 번호 정책 | PDF 최대 번호 다음부터 순서대로 |
+  | C-2 | Session severity별 알림 수 | critical_alert_count=15, warn_alert_count=16 |
+  | C-3 | DaemonStatus | version, api_version, started_at, boot_time, active_session_count(개수), tracing_available |
+  | C-4 | 요청/응답 메시지 | 문서의 필드 목록, ListEvents는 `has_more` |
+  | C-5 | Severity, EventType enum | body 종류와 1:1 EventType |
+  | C-6 | body 메시지 필드 | 문서의 타입 표(주소 bytes + port, result는 0/-errno) |
+  | C-7 | ProcessInfo | 문서의 필드 목록 |
+  | C-8 | OpenFile | process, fd, path, flags, existing_at_attach |
+  | C-9 | EventFilter.include_descendants | 6 |
+  | C-10 | ErrorInfo metadata 키 | session_id, last_seq |
+  | C-11 | google/rpc 파일 출처 | googleapis 특정 commit, 수정 없음 |
+  | C-12 | 언어별 option | 넣지 않음 |
+- **Decision (2026-12-09, 일부 승인):** C-1, C-4 일부, C-5, C-6 일부, C-10, C-11, C-12를 추천안대로 승인. 조건:
+  - PDF에 공개된 필드 번호와 타입은 그대로 둔다. 빠진 번호는 C-1대로 배정하되, PDF가 후속 필드에 배정해 둔 번호(Event oneof 20–23, 30–33 등)는 이번에 쓰지 않는다. 원본 전체를 받지 못했으므로 원본과의 **호환성은 '미검증'**으로 표시한다.
+  - `EventType`, `Severity`는 0번 `*_UNSPECIFIED`를 둔다. process/file/network 화면 분류는 UI에서 한다. `ProcessExit`에 core dump 필드는 넣지 않는다.
+  - C-4 범위: `StartSession`, `StopSession`, `GetSession`, `ListSessions`, `ListEvents`, `StreamEvents`의 요청/응답. `ListEvents`는 응답의 마지막 이벤트 `seq`를 다음 요청의 `after_seq`로 쓰고 `has_more`로 끝을 판단한다. **검증 조건:** `after_seq` 이후(`seq > after_seq`)만 반환, 필터 사용 시에도 페이지 사이 중복·누락 없음.
+  - C-6 범위: `ProcessCreated`, `ProcessExec`, `ProcessExit`, `Loss`.
+  - C-11: `google/rpc/status.proto`, `error_details.proto`는 고정한 upstream commit의 원본을 수정 없이 쓰고 출처·라이선스(Apache-2.0)·필요한 고지를 저장소에 남긴다.
+  - **이번 승인에 포함하지 않음(미뤄 둠):** C-2, C-3(DaemonStatus/GetDaemonStatus), C-6의 파일·네트워크 body, C-7(ProcessInfo/ListProcesses), C-8(OpenFile/ListOpenFiles), C-9(include_descendants), StreamAlerts 요청. 추가 시 v1 additive 규칙.
+- **Reason:** 사용자 결정. 첫 통합 흐름(DEC-017: RUN → 저장 → 대시보드)에 필요한 부분만 확정.
+- **Impact:** `proto/agenttrace/v1/daemon.proto`, `proto/google/rpc/*`, `proto/README.md`(출처·고지), daemon 저장소·API, monitor 클라이언트. 미뤄 둔 RPC를 쓰는 PRD 동작(`run` 핸드셰이크의 GetDaemonStatus·StreamAlerts, 대시보드 Processes/Open Files 탭)은 이번 흐름에서 빠진다(DEV_LOG에 차이 기록).
+- **Decided by:** 사용자 (C-2, C-3, C-7, C-8, C-9, StreamAlerts는 미결정)
+- **Status:** 확인 대기 (승인분) / 결정 대기 (미뤄 둔 항목)
+- **Verification:** 검증 대기 — protoc 컴파일, C++ 코드 생성 빌드, ListEvents 페이지 경계·필터 테스트.
+
+### DEC-005. "host PID namespace"의 해석 (이전 D-5, P-10)
+- **Related Requirement:** CON-daemon-api "Process identity"("field 22 of /proc/<pid>/stat (host PID namespace) ... the daemon derives the same value from the kernel ... compare with =="), product.md Non-goals("only processes in the host PID namespace are supported"), product.md Constraints(WSL2 개발 환경), REQ-SESS-1/2/5/6/7, REQ-PROC-1/2.
+- **Issue:** WSL 2 배포판은 커널 초기 PID namespace(inode 4026531836)가 아닌 하위 namespace(`pid:[4026532215]`)에서 돈다. BPF `bpf_get_current_pid_tgid()`는 초기 namespace의 TGID를 주므로 `/proc`·`getpid()` 값과 다르다. FEAT-001 특권 테스트가 기대 1, 실제 0으로 실패했다.
+- **Options:** (A) agent-traced가 실행되는 PID namespace를 기준으로 한다 (B) 커널 초기 namespace로 엄격하게 해석(WSL 2에서는 /proc PID와 불일치, PRD 개발 환경에서 동작 불가).
+- **Decision:** A. 데몬은 시작할 때 `/proc/self/ns/pid`의 (커널 dev_t 인코딩, inode)를 BPF rodata로 넘기고 `bpf_get_ns_current_pid_tgid`로 그 namespace의 PID/TGID를 쓴다. 그 namespace에 속하지 않는 task(더 깊은 컨테이너 등)는 대상 밖이다. 일반 Linux에서는 초기 namespace와 같다.
+- **Reason:** 사용자 결정. PRD가 명시한 개발 환경에서 "/proc 값 == 데몬 값" 계약을 지키는 해석.
+- **Impact:** `daemon/src/bpf/exec_count.bpf.c`, `daemon/src/probes/exec_count_probe.*`, 이후 모든 probe의 TGID/TID 기록, ProcessRef.pid 의미(DEC-004 문서화). 테스트 기대값 1은 유지.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증됨(FEAT-001 범위) — 2026-12-09 사용자 실행: 수정 전 `sudo make test-privileged` 실패(기대 1, 실제 0) → 수정 후 같은 테스트(기대값 1 유지) `[  PASSED  ] 1 test.` (25 ms). `sudo build/daemon/agent-traced` → `agent-traced: info: probes attached`, Ctrl-C 후 `SIGINT received, exiting`, exit 0. 원인(초기 namespace TGID ≠ namespace 내부 PID)은 수정 후 통과로 간접 확인했고, tracefs 진단 결과는 받지 않음. 이후 probe(fork/exit, file, net)에서도 같은 기준이 지켜지는지는 해당 기능 테스트에서 다시 검증.
+
+### DEC-006. lint는 clang-tidy-19 (이전 D-4, P-5 일부)
+- **Related Requirement:** FEAT-000 Scope("Ubuntu 24.04 packages unless a feature needs newer"), daemon.md "C++23 ... errors as std::expected", FEAT-001 "make lint-daemon pass", REQ-BUILD-1.
+- **Issue:** Ubuntu 24.04 기본 clang-tidy 18.1.3은 libstdc++ 13의 `<expected>`를 해석하지 못한다(`__cpp_concepts`=201907L). `make lint-daemon` exit 2.
+- **Options:** (A) Ubuntu 공식 저장소의 clang-tidy-19 (B) clang-tidy-20 (C) clang-tidy 18 우회 설정.
+- **Decision:** A.
+- **Reason:** 확정된 C++23 `std::expected`를 유지하면서 Ubuntu 패키지 범위 안에서 해결.
+- **Impact:** `daemon/Makefile`(`CLANG_TIDY ?= clang-tidy-19`), README apt 명령, `.github/workflows/ci.yml`.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증 대기 — 사용자 `sudo apt-get install -y clang-tidy-19` 후 최소 예제와 `make lint-daemon` 재실행.
+
+### DEC-007. 작업 사본 위치 (이전 D-3, P-7)
+- **Related Requirement:** PRD에 명시 없음(운영 사항). FEAT-001 "find build -user root prints nothing".
+- **Issue:** OneDrive 폴더(drvfs)는 권한 비트가 0777로 보이고 느리며 동기화 충돌 위험이 있다.
+- **Options:** (A) OneDrive 폴더에서 빌드 (B) WSL ext4 `~/agent-trace` 사본에서 작업.
+- **Decision:** B. OneDrive 원본은 복사 시점 상태로 보존하고 수정하지 않는다.
+- **Reason:** 사용자 결정.
+- **Impact:** 모든 빌드·테스트 경로. Claude는 `/add-dir`로 WSL 경로를 직접 편집.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — `cp -a` 후 `git status` 원본과 동일(`.gitmodules` 모드만 복구). DEV_LOG "작업 사본 이전".
+
+### DEC-008. FEAT-000 수행 주체와 protoc 검사 보류
+- **Related Requirement:** architecture.md "Development environment: FEAT-000, done by the owner and the facilitator before any implementation agent starts", FEAT-000 Checks(protoc).
+- **Issue:** facilitator가 없다. proto가 없어 protoc 검사를 할 수 없다.
+- **Options:** (A) 사용자(sudo 설치)와 Claude(비특권 확인·README)가 나눠 수행, protoc 검사는 DEC-003 이후 (B) FEAT-000을 건너뜀.
+- **Decision:** A.
+- **Reason:** 사용자 지시. 에이전트는 sudo를 실행하지 않는다는 PRD 원칙 유지.
+- **Impact:** README "Development environment" 버전표, FEAT-000 완료 시점.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 일부 검증됨 — 도구 버전·`pkg-config --exists`·BTF 확인 완료(DEV_LOG). protoc 검사 대기.
+
+### DEC-009. libbpf / bpftool 버전 고정
+- **Related Requirement:** FEAT-001 Scope("each pinned to its latest release tag (record the tags in the report)").
+- **Issue:** "latest release tag"의 판정 방법이 정해져 있지 않다.
+- **Options:** (A) `git ls-remote --tags`에서 `vX.Y(.Z)` 형식 태그를 버전 정렬해 최신값 (B) GitHub Releases 페이지의 "Latest".
+- **Decision:** A. libbpf v1.8.0(85c0d57), bpftool v7.8.1(0711105). bpftool 안의 libbpf도 85c0d57로 동일.
+- **Reason:** 재현 가능한 명령으로 확인 가능. (B)와의 일치 여부는 확인하지 않음.
+- **Impact:** `.gitmodules`, `daemon/external/*`.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 검증됨(빌드) — submodule 초기화와 `make` 성공.
+
+### DEC-010. exec 훅으로 tp_btf 사용
+- **Related Requirement:** daemon.md "Tracepoints first (sched, syscalls, sock)", planned hook "tracepoints sched_process_fork, sched_process_exec, sched_process_exit"; FEAT-001 "counts sched_process_exec events".
+- **Issue:** 고전 tracepoint(`tracepoint/sched/...`)는 tracefs의 이벤트 ID에 의존한다. BTF 기반 tracepoint(`tp_btf/...`)는 같은 tracepoint를 BTF로 부착한다.
+- **Options:** (A) `tp_btf/sched_process_exec` (B) `tracepoint/sched/sched_process_exec`.
+- **Decision:** A. 실패 시 B로 교체 가능.
+- **Reason:** BTF는 PRD상 필수 조건이라 새 요구조건이 아니고, tracefs 마운트 여부에 영향받지 않는다.
+- **Impact:** `daemon/src/bpf/exec_count.bpf.c`. FEAT-003 이후 훅 작성 방식.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — WSL 2 kernel 6.18에서 `tp_btf/sched_process_exec` 부착(`probes attached`)과 exec 관측(특권 테스트 count == 1) 확인(DEC-005와 같은 실행). 2026-12-09 `tp_btf/sched_process_fork/exit`도 `ProcessProbeTest`로 부착·관측 확인.
+
+### DEC-011. agent-traced에서 libbpf 자체 출력 끄기
+- **Related Requirement:** CON-daemon-api "Startup failure: ... after one stderr line agent-traced: error: <message>"; FEAT-001 "Load or attach failure ...: agent-traced: error: <message>, exit 1".
+- **Issue:** libbpf는 기본적으로 자체 경고를 stderr에 여러 줄 출력해 "한 줄" 규칙과 충돌한다.
+- **Options:** (A) 데몬에서는 libbpf 출력을 끄고 오류는 errno 포함 한 줄로 (B) libbpf 출력을 그대로 둠.
+- **Decision:** A. 특권 테스트에서는 디버깅을 위해 켠다.
+- **Reason:** 계약의 출력 형식 준수.
+- **Impact:** 로드 실패 시 verifier 로그가 데몬 출력에 나오지 않음(진단은 테스트로).
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — 일반 사용자 실행 시 `agent-traced: error: cannot load the BPF programs (agent-traced must run as root): Operation not permitted` 한 줄, exit 1.
+
+### DEC-012. BPF LICENSE 문자열 (이전 P-6)
+- **Related Requirement:** 없음(PRD에 프로젝트 라이선스 미정).
+- **Issue:** GPL 전용 BPF helper 사용에는 GPL 호환 license 문자열이 필요하다. 프로젝트 라이선스가 정해져 있지 않다.
+- **Options:** (A) "Dual BSD/GPL" (B) "GPL" (C) 프로젝트 라이선스 결정 후 맞춤.
+- **Decision:** — (임시로 "Dual BSD/GPL" 사용 중)
+- **Reason:** —
+- **Impact:** `daemon/src/bpf/*.bpf.c`, 저장소 LICENSE 파일.
+- **Decided by:** 미결정
+- **Status:** 결정 대기
+- **Verification:** —
+
+### DEC-013. FEAT-001 스펙 문구의 구현 해석
+- **Related Requirement:** FEAT-001 Scope·Acceptance criteria.
+- **Issue와 Decision:**
+  - "builds libbpf ... and bpftool ... with our flag variables cleared on the command line" → 하위 make 호출에 `CXXFLAGS= CPPFLAGS= LDFLAGS= LDLIBS= BPF_CFLAGS=`를 넘긴다. `CFLAGS`는 우리가 쓰지 않으므로 비우지 않는다(libbpf 기본 `-O2` 유지).
+  - "lint ... runs clang-tidy ... on our sources only" → `lib/`, `src/`의 C++ 파일만. 테스트 코드와 BPF C는 제외.
+  - "test-privileged ... fails if missing or older than their sources" → `find Makefile lib src tests/privileged -newer <binary>`로 판정.
+  - "--version ... git describe ... (fallback 0.0.0-dev)" → 버전 헤더를 생성하되 내용이 바뀔 때만 다시 씀(무변경 재빌드 0).
+  - `Error::from_errno`는 음수(libbpf의 -errno)를 양수로 정규화하고, 카테고리 기본값은 io(세 번째 인자로 지정 가능).
+  - BPF 중간 산출물 보존(`.SECONDARY`).
+- **Options:** 각 문구의 다른 해석(예: lint에 테스트 포함, CFLAGS도 비움).
+- **Reason:** 스펙 문구를 만족하면서 빌드 결과를 재현 가능하게 유지.
+- **Impact:** `daemon/Makefile`, `daemon/lib/common/error.*`.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 검증됨(빌드 무경고, 무변경 재빌드 0, 헤더 변경 시 해당 객체만 재빌드, fmt-check 통과). lint는 DEC-006 대기.
+
+### DEC-014. 특권 테스트는 root가 아니면 실패
+- **Related Requirement:** FEAT-001 Testing("the exec count test ... run by the owner"), Part 13.4 DoD.
+- **Issue:** root 없이 실행하면 skip할지 실패할지 정해져 있지 않다.
+- **Options:** (A) 실패 (B) GTEST_SKIP.
+- **Decision:** A. skip은 통과로 오인될 수 있음.
+- **Reason:** 미실행 테스트를 통과로 보고하지 않는다는 원칙.
+- **Impact:** `daemon/tests/privileged/exec_count_test.cpp`.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — 일반 사용자 `make test-privileged`가 FAILED로 끝남.
+
+### DEC-015. 과제 제출 문서가 FEAT Scope Lock 밖
+- **Related Requirement:** FEAT-000/001 "Allowed modification paths (Scope Lock)", PRD Part 11.4(`docs/reports/NNN-*.md`).
+- **Issue:** 제출 양식이 요구하는 `PRD.md`, `DECISION.md`, `CLAUDE.md`(루트), `docs/DEV_LOG.md`와 README의 범위(구현·미구현 표)는 FEAT-001 Scope Lock에 없다.
+- **Options:** (A) 과제 제출 양식을 우선해 작성 (B) Scope Lock만 따름.
+- **Decision:** A. PRD의 feature report(`docs/reports/001-...`)도 별도로 유지한다.
+- **Reason:** 사용자 지시(제출 양식 확정).
+- **Impact:** 루트 문서들. 코드 경로에는 영향 없음.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 해당 없음
+
+### DEC-016. PRD.md 변환 대상과 방식
+- **Related Requirement:** 제출 양식 1("PRD.md는 제공된 최초 PRD의 내용을 충실히 보존").
+- **Issue:** 제공된 PRD가 두 개다: 영문 종합판(58쪽, 첫 지시에서 읽으라고 지정된 파일)과 한국어 요약판(15쪽). 둘 다 PDF다.
+- **Options:** (A) 영문 종합판만 변환 (B) 둘 다 변환 (C) 한국어 요약판.
+- **Decision:** A. 머리말에 출처 파일명·SHA-256·변환 도구·방식·한계를 표시. 반복 머리글/바닥글만 제거, 문구는 수정하지 않음. 보완 요구사항은 넣지 않음.
+- **Reason:** 첫 지시가 영문 종합판을 PRD로 지정했고, 원문 9개 문서를 모두 포함한다.
+- **Impact:** `PRD.md`.
+- **Decided by:** Claude 가정 (한국어 요약판 포함 여부는 사용자 확인 필요)
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — 원문 단어 24,664개 대비 누락 0(DEV_LOG "PRD.md 변환").
+
+### DEC-017. 제출 범위 (이전 P-3)
+- **Related Requirement:** PRD Part 12 로드맵(FEAT-000~020), 제출 마감 2026-12-10 15:00 KST, 기능 동결 13:30.
+- **Issue:** FEAT-002~020 전체를 마감 안에 구현할 수 없다.
+- **Options:** 첫 통합 흐름을 RUN으로 할지 WATCH로 할지, 그 뒤 범위.
+- **Decision (2026-12-09, 1단계):** 첫 통합 흐름은 **RUN**. 이 단계의 완료 기준: (1) 실제 실행 이벤트를 세션에 저장 (2) 로컬 대시보드에서 확인 (3) 종료한 세션을 다시 열어도 기록을 볼 수 있음. WATCH와 그 외 기능의 최종 제출 범위는 이 흐름이 확인된 뒤 결정.
+- **Reason:** 사용자 결정.
+- **Impact:** FEAT-003(프로세스 이벤트)·FEAT-005(세션·저장·API) 중 RUN에 필요한 부분, monitor의 `run`·`monitor`·대시보드 세션 목록/상세. 
+- **Decided by:** 사용자 (최종 범위는 미결정)
+- **Status:** 확인 대기 (1단계) / 결정 대기 (최종 범위)
+- **Verification:** 검증됨(1단계 완료 기준) — 2026-12-09 실제 데몬: `agent-trace run`으로 실행한 `sh -c` 세션의 실제 이벤트 11건이 저장되고(1), Chrome 대시보드 상세에 표시되었으며 `--token=***` 마스킹·루트 exit code 3 확인(2), 데몬 재시작 후 같은 URL에서 같은 종료 세션과 이벤트 11건 재조회(3). (2)(3)은 사용자 확인. 최종 빌드로 짧은 RUN 재검증(8 events, exit 3). DEV_LOG "DEC-017 1단계 실제 데몬 E2E 검증". 최종 제출 범위는 별도 결정 대기.
+
+### DEC-018. FEAT-002~020 스펙/Scope Lock 부재 (이전 P-4)
+- **Related Requirement:** architecture.md backlog(status draft, "Specs are written just before each feature starts"), PRD Part 14("Draft feature specs must be reviewed before assignment").
+- **Issue:** FEAT-002 이후 기능 스펙과 허용 경로가 없다.
+- **Decision:** —
+- **Decided by:** 미결정
+- **Status:** 결정 대기
+
+### DEC-019. Rust·dx·crate 버전 (이전 P-5 나머지)
+- **Related Requirement:** FEAT-000 Scope, monitor.md Approved crates("exact versions pinned in FEAT-002"), PRD Appendix B(Dioxus 0.6 문서 링크).
+- **Issue:** 버전 미정. tonic/prost 0.14부터 prost 코드 생성이 별도 crate(`tonic-prost`, `tonic-prost-build`)로 분리되어 승인 목록 밖 crate가 필요하다.
+- **Options:** (A) 최신(2026-12-09 crates.io 조회) + 두 crate 추가 승인 (B) tonic 0.13으로 낮춰 승인 목록 안에서만.
+- **Decision (2026-12-09):** A. Rust stable 1.100.1(rustup, 사용자 권한 `~/.rustup`·`~/.cargo`, profile minimal + rustfmt·clippy, target wasm32-unknown-unknown), edition 2024. Dioxus 0.7.10, dioxus-cli(dx) 0.7.11(`cargo install --locked`). tonic·tonic-types 0.14.9, prost 0.14.6, **추가 승인: tonic-prost, tonic-prost-build 0.14.9**. axum 0.8.9, tokio 1.54.1, clap 4.6.10, rust-embed 8.14.0, hyper-util 0.1.21, tower 0.5.3, serde 1.0.230, serde_json 1.0.157, thiserror 2.0.21, anyhow 1.0.105, shlex 2.0.1, webbrowser 1.2.8, nix 0.32.0. 정확한 버전은 `Cargo.lock`으로 고정.
+- **Reason:** 사용자 결정. PRD 부록 B는 Dioxus 0.6 문서를 가리키지만 버전 요구가 아니라 참고 링크로 해석.
+- **Impact:** `monitor/` 전체, README 개발 환경, CI.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증됨(빌드) — rustc 1.100.1, dx 0.7.11(`cargo install --list`: dioxus-cli v0.7.11), `make`(dx 웹 빌드 + cargo release) exit 0, `make test` Rust 15/15, clippy `-D warnings` 통과. `Cargo.lock` 생성. 승인 목록 중 thiserror·anyhow는 현재 코드에서 쓰지 않아 의존성에서 뺌(승인 철회 아님). dx는 첫 release 빌드 때 wasm-opt를 GitHub에서 자체 캐시로 내려받음.
+
+### DEC-020. 원본 PDF 커밋 여부 (이전 P-8)
+- **Issue:** 입력 PDF 2개를 저장소에 넣을지. `PRD.md`가 변환본으로 들어가므로 중복이 된다.
+- **Decision:** —
+- **Decided by:** 미결정
+- **Status:** 결정 대기
+
+### DEC-021. 제출 목록의 루트 `src/`
+- **Related Requirement:** 제출 양식 필수 목록(`src/`) ↔ architecture.md Repository layout(`daemon/`, `monitor/`, `proto/`), 결정 로그("Two modules (daemon/, monitor/) and one contract; proto/ at the top level").
+- **Issue:** 제출 양식이 루트 `src/`를 요구하지만 PRD가 확정한 구조와 현재 빌드는 `daemon/`·`monitor/` 기준이다.
+- **Options:** 사용자 보고서 참고(A 그대로 + README 대응표, B 루트 `src/` 안내 파일, C `src/daemon`·`src/monitor`로 이동, D 심볼릭 링크, E 제출 아카이브만 재구성).
+- **Decision:** —
+- **Decided by:** 미결정
+- **Status:** 결정 대기
+
+### DEC-022. 한국어 요약판의 "멈추기 확인 창"
+- **Related Requirement:** agent-trace_PRD.pdf 5.4 그림 9("멈추기 전에 '에이전트는 계속 실행된다'고 확인받는 창") ↔ 영문판 Part 9(멈추기 버튼만 있고 확인 창 서술 없음), REQ-SESS-4.
+- **Issue:** 요약판에만 있는 UI 세부.
+- **Decision:** — (대시보드 단계에서 결정)
+- **Decided by:** 미결정
+- **Status:** 결정 대기
+
+### DEC-023. 커밋 전 파일 모드 정리
+- **Related Requirement:** 없음(운영). DEC-007.
+- **Issue:** drvfs에서 복사된 미추적 파일이 0777이다. 그대로 `git add`하면 100755로 기록된다. `/add-dir` 경로로 편집한 파일 일부는 이미 0644가 되었다(DEV_LOG).
+- **Options:** (A) 일반 소스·문서만 0644로 맞춤(실행 권한이 필요한 파일은 없음) (B) 그대로 둠.
+- **Decision:** — (정확한 대상 목록 확인 후 적용)
+- **Decided by:** 미결정
+- **Status:** 결정 대기
+
+### DEC-024. 이번 단계의 StartSession(WATCH)
+- **Related Requirement:** CON-daemon-api StartSession, DEC-017(1단계 = RUN).
+- **Issue:** WATCH는 이번 단계 범위 밖인데, 계약 오류표에 "구현 안 됨" reason이 없다.
+- **Options:** (A) gRPC `UNIMPLEMENTED`(ErrorInfo 없음) (B) `INVALID_ARGUMENT` (C) WATCH 즉시 구현.
+- **Decision:** A. 메시지 "WATCH sessions are not implemented in this build".
+- **Reason:** 잘못된 요청(B)으로 오인되지 않게 하고, WATCH 범위 결정 전까지 계약 reason을 새로 만들지 않는다.
+- **Impact:** `daemon/lib/session/registry.cpp`, `daemon/src/api/service.cpp`. WATCH 구현 시 제거.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 검증됨(단위) — `RegistryTest.StartSessionValidatesRequest`.
+
+### DEC-025. 데몬 내부 구조 단순화
+- **Related Requirement:** daemon.md "Data flow and threads", "User space components", 저장 스키마 outline. 모두 내부 구조이며 계약 변경은 아니다.
+- **Issue:** 마감 안에 RUN 흐름을 완성하려면 일부 내부 설계를 단순화해야 한다.
+- **Decision:**
+  - 세션 상태를 poll 스레드 단독 소유 대신 **뮤텍스로 보호**하는 Registry에 둔다(gRPC 스레드가 직접 호출). writer 스레드·100 ms/1 000건 배치·커밋 후 공개는 PRD대로.
+  - StreamEvents는 커밋된 행을 DB에서 읽고 다음 커밋을 기다리는 방식(seq 경계로 끊김·중복 없음). 스트림별 10 000건 버퍼를 따로 두지 않으며 sync gRPC 쓰기가 역압을 걸기 때문에 `SLOW_CONSUMER`는 아직 발생하지 않는다.
+  - ProcessExec의 `cwd`는 이벤트 처리 시 `/proc/<pid>/cwd`에서 읽는다(최선 노력, 짧은 프로세스는 빈 값일 수 있음).
+  - `processes` 테이블은 아직 만들지 않는다(ListProcesses 보류, DEC-004).
+  - `config.toml`·`rules.toml` 로딩, retention, 알림 규칙은 이번 단계에 없다. 마스킹은 내장 패턴만.
+- **Reason:** 1단계 완료 기준(저장 → 대시보드 → 재조회)에 필요한 동작을 우선하고, 계약 보장(순서, 끊김 없음, 커밋 후 전달)은 유지한다.
+- **Impact:** `daemon/lib/session`, `daemon/lib/store`, `daemon/src/api`. NFR-PERF·SLOW_CONSUMER 테스트는 이후 단계.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 일부 검증됨 — 단위·소켓 통합 테스트(스트림 끝까지 수신, 재조회). 실제 커널 → 레지스트리 경로는 특권 테스트 `ProcessProbeTest.RunSessionRecordsTheProcessTree` 통과(2026-12-09, 사용자 실행). 데몬 실제 기동·SIGINT 종료(exit 0) 사용자 확인.
+
+### DEC-026. argv 마스킹 확장
+- **Related Requirement:** REQ-STORE-3, PRD 6.4.
+- **Issue:** `sh -c '... --token=x'`처럼 비밀이 **한 인자 안**에 있으면 "--opt value / --opt=value" 규칙이 인자 단위로는 적용되지 않는다.
+- **Options:** (A) 인자 안에서도 단어 경계 뒤의 `--password|--token|--api-key|--secret` 값(`=값`, 공백 뒤 값)을 `***`로 바꾼다 (B) 인자 단위만.
+- **Decision (2026-12-09 사용자 확인):** A. 과다 마스킹 방향(예: 소문자 바로 뒤에 붙은 AWS 키도 마스킹)을 택한다. 경로·도메인·주소는 마스킹하지 않는다(PRD 6.4).
+- **Reason:** 보안 원칙(민감값 저장 금지)을 더 넓게 지키는 쪽. 기존 요구 예시 결과는 그대로.
+- **Impact:** `daemon/lib/enrich/strings.cpp`. 마스킹된 command_line은 셸 인용을 다시 하므로 원래 인용 형태와 다를 수 있다(예: `'--token=***'`).
+- **Decided by:** 사용자 (Claude 제안)
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — 단위 `MaskArgv.*`, `MaskCommandLine.*`; 실제 커널 `ProcessProbeTest`(루트 argv의 스크립트 문자열, 하위 argv 모두 `--token=***`).
+
+### DEC-027. 소켓 변경 시 PID 파일 위치와 `--db`
+- **Related Requirement:** CON-daemon-api "Daemon process interface"(PID 파일 `/run/agent-trace/agent-traced.pid`, `--socket`, "Other options are daemon-internal").
+- **Decision:** PID 파일은 소켓과 같은 디렉터리의 `agent-traced.pid`(기본값이면 계약 경로와 같음). 데몬 내부 옵션 `--db <path>` 추가(테스트용, 기본 `/var/lib/agent-trace/agent-trace.db`). 실행 디렉터리는 0755, DB 디렉터리는 0700, DB 파일은 umask 077로 0600.
+- **Reason:** 테스트와 개발에서 root 경로를 쓰지 않고 실행하기 위함.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 검증됨(일부) — 사용법 오류 exit 2, 비root exit 1, `--version` exit 0. 2026-12-09 사용자 sudo 기동: 기본 소켓 경로에서 listening, SIGINT 종료 exit 0. 종료 후 일반 권한 확인: `/run/agent-trace/` 비어 있음(소켓·PID 파일 제거), `/var/lib/agent-trace` 0700 root, `find build -user root` 출력 없음. DB 파일 0600은 미확인. 실행 중 소켓 `srw-rw-rw-`(0666)·PID 파일 0600 확인(2026-12-09). 이후 한 번의 종료에서는 `SIGINT received, exiting`과 종료 코드 130이 관측됨(Ctrl+C 여러 번 입력, 원인 미확인).
+
+### DEC-028. `run` 핸드셰이크의 GetDaemonStatus
+- **Related Requirement:** monitor.md "run handshake"("Check GetDaemonStatus (unreachable or api_version ≠ v1 → 125)"), CON-daemon-api 시퀀스, DEC-004 C-3(보류).
+- **Issue:** DEC-004 승인에서 C-3(DaemonStatus)을 미뤘는데, PRD의 `run` 순서는 GetDaemonStatus로 시작한다. 대시보드 시각 변환(boot_time)에도 쓰인다.
+- **Options:** (A) C-3 추천안을 지금 추가(additive) (B) 이번 흐름에서는 생략: 소켓 연결 실패를 125로 처리하고 api_version 확인은 하지 않음.
+- **Decision (2026-12-09):** A. C-3 추천안을 additive로 추가: `rpc GetDaemonStatus(GetDaemonStatusRequest) returns (DaemonStatus)`, `DaemonStatus { string version = 1; string api_version = 2; int64 started_at_unix_ns = 3; int64 boot_time_unix_ns = 4; uint32 active_session_count = 5; bool tracing_available = 6; }`. active_session_count는 호출자 소유(root는 전체) ACTIVE 세션 수.
+- **Reason:** 사용자 결정. PRD의 `run` 순서(api_version 확인 → 125)와 대시보드 시각 변환을 따르기 위함.
+- **Impact:** `proto/agenttrace/v1/daemon.proto`, `daemon/src/api/service.*`, monitor `run`. DEC-004의 C-3은 이 항목으로 확정.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증됨(단위) — `DaemonStatusCountsOwnActiveSessions`(api_test). CLI: 데몬 미실행 시 `run` exit 125, `daemon status` exit 3 확인. 실제 데몬과의 `run` 핸드셰이크는 사용자 실행 대기.

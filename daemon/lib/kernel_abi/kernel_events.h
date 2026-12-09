@@ -1,0 +1,61 @@
+/* Kernel ABI shared by the BPF programs in src/bpf and the user-space decoder (C, no C++).
+ * Internal to the daemon: changing it needs matching BPF and decoder changes,
+ * not a contract change.
+ *
+ * PIDs are in agent-traced's PID namespace (DECISION.md DEC-005).
+ * Times are CLOCK_BOOTTIME nanoseconds; process_start_time_ns is the thread
+ * group leader's start_boottime, from which user space derives the API's
+ * start_time_ticks (/proc/<pid>/stat field 22).
+ */
+#ifndef AGENTTRACE_KERNEL_ABI_KERNEL_EVENTS_H
+#define AGENTTRACE_KERNEL_ABI_KERNEL_EVENTS_H
+
+#ifdef __BPF__
+/* vmlinux.h provides the fixed-width kernel types. */
+#else
+#include <linux/types.h>
+#endif
+
+#define AT_PATH_MAX 1024
+#define AT_ARGV_MAX 2048
+
+enum at_event_type {
+  AT_EVENT_PROCESS_CREATED = 1,
+  AT_EVENT_PROCESS_EXEC = 2,
+  AT_EVENT_PROCESS_EXIT = 3,
+};
+
+struct at_event_header {
+  __u32 type;       /* enum at_event_type */
+  __u32 session_id; /* kernel session index; user space maps it to the UUID */
+  __u32 tgid;
+  __u32 tid;
+  __u64 process_start_time_ns;
+  __u64 time_ns;
+};
+
+struct at_process_created {
+  struct at_event_header header; /* tgid/tid/start time: the new process */
+  __u32 parent_tgid;
+  __u32 pad;
+  __u64 parent_start_time_ns;
+};
+
+struct at_process_exec {
+  struct at_event_header header;
+  __u32 path_len;      /* bytes in path including the final NUL, 0 if unread */
+  __u32 argv_len;      /* bytes in argv (NUL-separated arguments) */
+  __u8 path_truncated; /* 1 if the path did not fit */
+  __u8 argv_truncated; /* 1 if the arguments did not fit */
+  __u8 pad[6];
+  char path[AT_PATH_MAX];
+  char argv[AT_ARGV_MAX];
+};
+
+struct at_process_exit {
+  struct at_event_header header;
+  __u32 exit_status; /* task->exit_code: wait(2) status encoding */
+  __u32 pad;
+};
+
+#endif /* AGENTTRACE_KERNEL_ABI_KERNEL_EVENTS_H */

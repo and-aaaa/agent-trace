@@ -387,3 +387,11 @@ RUN(가짜 민감값만 사용):
 → 세션 `01a259e9-2191-7f06-962a-a81c44abd46b`, 요약 `ended: 8 events, 0 alerts (0 critical), loss: none`, exit 3. 이벤트 8건(`/bin/true --token=***` 포함). `find build -user root` 출력 없음.
 
 데몬 종료 관측(사용자): 이번 종료에서 `SIGINT received, exiting` 메시지와 종료 코드 130 관측. Ctrl+C를 여러 번 눌렀음. 원인은 확인하지 않음(이전 1회 Ctrl+C 종료는 exit 0).
+
+## 2026-12-09 — src/ 이동(DEC-021), 새 복제본 검증, 작업 사본 클린 재빌드
+
+- 체크포인트 커밋 `3b08f13`(이동 전 검증 상태), 이동 커밋 `0706cb1`(`git mv`로 daemon/monitor/proto → src/). 작성자 `and-aaaa <341265261+and-aaaa@users.noreply.github.com>`(`git -c`로만 지정, 설정 변경 없음). PDF 2개 제외, 데몬 소스 7개 `git add --chmod=-x`.
+- 새 복제본(`/tmp/agent-trace-clone.J7hmS6`): `git submodule update --init --recursive` exit 0(libbpf v1.8.0, bpftool v7.8.1), `make` exit 0(로그의 "warning" 2건은 crate 이름 `warnings`, `warnings_macro`), `make test` exit 0(데몬 40/40, Rust 15/15), `make fmt-check-daemon`·`make lint-monitor`·`make -C src/monitor fmt-check`·`make build-tests` 모두 exit 0.
+- 작업 사본 `~/agent-trace`: `make clean` exit 0(build/ 제거 확인) → `make` exit 0 → `make test` exit 0(40, 15) → `make build-tests` exit 0. 새 바이너리 시각 17:49~17:51, `find build -user root` 출력 없음.
+- 이전 모니터 종료: 포트 8730 소유 PID 63577이 이 세션에서 시작한 모니터(명령줄 `build/monitor/agent-trace monitor --no-open`, 실행 파일 `(deleted)` = 이동 전 바이너리, 시작 17:17:58)임을 종료 직전 확인하고 그 PID 하나만 종료. 이후 8730 LISTEN 없음.
+- 미실행: 이동 후 빌드의 특권 테스트와 실제 RUN 재확인(사용자 sudo 대기).

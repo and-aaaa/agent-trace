@@ -62,7 +62,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-017 | 제출 범위: 1단계 = RUN 통합 흐름 | 사용자(1단계) | 확인 대기 / 결정 대기(최종) | 검증됨(1단계) |
 | DEC-018 | FEAT-002~020 스펙/Scope Lock 부재 | 미결정 | 결정 대기 | — |
 | DEC-019 | Rust·dx·crate 버전 | 사용자 | 확인 대기 | 검증됨(빌드) |
-| DEC-020 | 원본 PDF 커밋 여부 | 미결정 | 결정 대기 | — |
+| DEC-020 | 원본 PDF 커밋 여부 | 사용자 | 확인 대기 | 검증됨 |
 | DEC-021 | 제출 목록의 루트 `src/` vs `daemon/`·`monitor/` 구조 | 사용자 | 확인 대기 (C: `src/` 아래로 이동) | 검증 대기 |
 | DEC-022 | 한국어 요약판 "멈추기 확인 창"(그림 9) | 미결정 | 결정 대기 | — |
 | DEC-023 | 커밋 전 파일 모드 정리 | 사용자 | 확인 대기 | 검증됨 |
@@ -71,6 +71,14 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-026 | argv 마스킹을 한 인자 안의 옵션 형태까지 확장 | 사용자 | 확인 대기 | 검증됨(단위·특권) |
 | DEC-027 | `--socket` 변경 시 PID 파일 위치, `--db` 옵션 | Claude 가정 | 확인 대기 | 검증됨(일부) |
 | DEC-028 | `run` 핸드셰이크의 GetDaemonStatus(C-3) | 사용자 | 확인 대기 | 검증됨(단위) |
+| DEC-029 | 파일 이벤트 body 필드(C-6 파일 부분) | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-030 | 규칙 TOML 키 이름, `access` 의미, 경고 표시 문구 | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-031 | 규칙 파일이 없을 때의 동작, 기본 규칙 파일 위치 | 사용자(동작) / Claude 가정(위치) | 확인 대기 | 검증 대기 |
+| DEC-032 | GitHub 배포(REQ-DEMO-2, REQ-BUILD-2)와 데스크톱 알림(REQ-ALERT-5) 검증 방식 | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-033 | 제출 범위: 1단계 이후 PRD 나머지 요구사항 | 사용자 | 확인 대기 | — |
+| DEC-034 | OpenFile / ListOpenFiles (C-8) | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-035 | 데스크톱 알림 구현 = `notify-send` 호출 | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-036 | 일정: 13:30 기능 동결 취소, 검증된 제출본 분리 방식 | 사용자(일정) / Claude 가정(브랜치 방식) | 확인 대기 | — |
 
 ---
 
@@ -306,9 +314,11 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 
 ### DEC-020. 원본 PDF 커밋 여부 (이전 P-8)
 - **Issue:** 입력 PDF 2개를 저장소에 넣을지. `PRD.md`가 변환본으로 들어가므로 중복이 된다.
-- **Decision:** —
-- **Decided by:** 미결정
-- **Status:** 결정 대기
+- **Decision (2026-12-09):** 원본 PDF 2개는 커밋하지 않는다(미추적 유지). 제출용 루트 `PRD.md`는 커밋한다.
+- **Reason:** 사용자 결정.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증됨 — 커밋 `3b08f13`, `0706cb1`에 PDF 없음.
 
 ### DEC-021. 제출 목록의 루트 `src/`
 - **Related Requirement:** 제출 양식 필수 목록(`src/`) ↔ architecture.md Repository layout(`daemon/`, `monitor/`, `proto/`), 결정 로그("Two modules (daemon/, monitor/) and one contract; proto/ at the top level").
@@ -393,3 +403,88 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decided by:** 사용자
 - **Status:** 확인 대기
 - **Verification:** 검증됨(단위) — `DaemonStatusCountsOwnActiveSessions`(api_test). CLI: 데몬 미실행 시 `run` exit 125, `daemon status` exit 3 확인. 실제 데몬과의 `run` 핸드셰이크는 사용자 실행 대기.
+
+### DEC-029. 파일 이벤트 body 필드 (DEC-004 C-6의 파일 부분)
+- **Related Requirement:** CON-daemon-api Event oneof(`file_open = 20`, `file_close = 21`, `file_io = 22`, `file_change = 23`, 주석으로만 필드 나열), REQ-FILE-1~3.
+- **Issue:** PDF는 oneof 번호만 고정하고 body 메시지의 필드 번호·타입은 주석으로만 준다. DEC-004에서 보류했다.
+- **Options:** (A) `docs/PROTO_RECONSTRUCTION.md` C-6 추천안 4개 모두 확정 (B) FileOpen/FileClose만 (C) A에서 `is_directory` 제외.
+- **Decision (2026-12-09):** A. `FileOpen { string path = 1; uint32 flags = 2 /* open(2) 원값 */; int32 result = 3 /* 0 또는 -errno */; int32 fd = 4; bool path_truncated = 5; bool path_best_effort = 6; }`, `FileClose { string path = 1; int32 fd = 2; }`, `FileIoSummary { string path = 1; int32 fd = 2; IoCounters read = 3; IoCounters write = 4; bool final = 5; }`, `IoCounters { uint64 calls = 1; uint64 requested_bytes = 2; uint64 actual_bytes = 3; uint64 errors = 4; }`, `FileChange { Op op = 1 /* CREATE, UNLINK, RENAME, TRUNCATE (0 = UNSPECIFIED) */; string path = 2; string new_path = 3; int32 result = 4; bool is_directory = 5; }`. v1 additive. 원본 대비 호환성은 미검증(DEC-004와 같음).
+- **Reason:** 사용자 결정.
+- **Impact:** `src/proto/agenttrace/v1/daemon.proto`, 데몬 파일 probe·저장·필터(path_glob), monitor 변환·대시보드.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증 대기
+
+### DEC-030. 규칙 TOML 스키마, `access`의 의미, 경고 표시 문구
+- **Related Requirement:** REQ-ALERT-1(필드 목록), PRD 6.2(Match field 표, "access mode: Match read/write/open flags"), REQ-ALERT-4("reads of ... `**/.env`"), REQ-DASH-5.
+- **Issue:** PRD는 매치 필드의 의미만 주고 TOML 키 이름은 정하지 않았다. "reads of"를 open 시점의 접근 모드로 볼지 실제 read 호출로 볼지 모호하다.
+- **Options:** (A) open의 접근 모드로 판정, 읽기 가능 모드(O_RDONLY·O_RDWR) = read (B) 모드를 정확히 일치.
+- **Decision (2026-12-09):**
+  - 키(Claude 제안, 2026-12-09 사용자 승인): `[[rule]]` 아래 `id`, `description`, `severity = "info"|"warn"|"critical"`, `event = 계약 EventType 이름`(예 `"file_open"`), 선택 매치 필드 `path`, `executable`, `argv`, `domain`, `address`, `port`, `access`, `socket_path`. 알 수 없는 키, 이벤트 유형에 적용할 수 없는 필드는 `파일:줄: 이유` 오류.
+  - `access`(사용자 결정): `file_open` 규칙의 `access = "read"`는 **읽기 가능한 모드로 파일을 열었다**는 의미(O_RDONLY 또는 O_RDWR)로 문서화. `"write"` = O_WRONLY 또는 O_RDWR, `"read_write"` = O_RDWR.
+  - 표시(사용자 결정): 이 규칙의 경고는 화면에 **"Sensitive file opened"**로 표시하고, 같은 핸들에서 실제 읽기 성공(FileIoSummary read.actual_bytes > 0)이 관측된 경우에만 **"Sensitive file read"**로 표시한다(영문 문구 사용자 승인).
+- **Reason:** 사용자 결정. open 시점 판정만으로는 실제 내용 읽기를 단정할 수 없으므로 표시를 구분.
+- **Impact:** 데몬 rules 모듈, `src/packaging/rules.toml`, 대시보드 경고 표시, README 규칙 문서.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증 대기
+
+### DEC-031. 규칙 파일이 없을 때와 기본 규칙 파일 위치
+- **Related Requirement:** REQ-ALERT-1·2·4, PRD 부록 레이아웃(`packaging/ # optional systemd unit, default rule file`), DEC-021.
+- **Issue:** `/etc/agent-trace/rules.toml`이 없을 때의 동작이 PRD에 없다. 기본 규칙 파일의 위치(`packaging/`)가 DEC-021의 `src/` 구조와 겹친다.
+- **Decision (2026-12-09):**
+  - 동작(사용자 결정): 파일이 없으면 수집은 계속하고, 시작 로그에 규칙 파일이 없어 위험 경고가 비활성화되었다고 명확히 표시한다(영문: `rules file /etc/agent-trace/rules.toml not found; risk alerts are disabled`). `agent-trace daemon status`와 대시보드 상단에도 경고 비활성 상태를 표시한다. 파일이 있는데 잘못되었으면 REQ-ALERT-2대로 시작을 멈춘다(파일·줄·이유).
+  - README에 기본 규칙을 설치하는 sudo 명령을 적는다.
+  - 위치(Claude 가정): 기본 규칙 파일은 `src/packaging/rules.toml`(모든 소스를 `src/` 아래에 둔다는 DEC-021과 맞춤).
+- **Reason:** 사용자 결정(동작). 위치는 DEC-021과의 일관성.
+- **Impact:** 데몬 시작 순서, `src/packaging/`, README.
+- **Decided by:** 사용자(동작) / Claude 가정(위치)
+- **Status:** 확인 대기
+- **Verification:** 검증 대기
+
+### DEC-032. GitHub 배포와 데스크톱 알림의 검증 방식
+- **Related Requirement:** REQ-DEMO-1·2, REQ-BUILD-2, REQ-ALERT-5.
+- **Issue:** Pages·Release는 원격 저장소와 공개 배포가 필요하고, WSL에는 데스크톱 알림 표시 환경이 없을 수 있다.
+- **Decision (2026-12-09):** 정적 데모와 Pages·Release 워크플로는 구현한다. 실제 push, Pages 활성화, release 태그 생성은 별도 승인 전까지 보류한다. 제출 문서에는 로컬 데모 확인과 실제 GitHub 배포 검증을 구분해 기록한다. REQ-ALERT-5는 경고 발생과 데스크톱 알림 호출 경로를 테스트하고, 화면 표시를 WSL에서 확인할 수 없으면 실환경 검증 대기로 기록한다. 알림 전달이 실패해도 수집과 대시보드 경고가 계속 동작하는지 확인한다.
+- **Reason:** 사용자 결정.
+- **Impact:** `.github/workflows/`, 대시보드 데모 빌드, monitor 알림 경로.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증 대기
+
+### DEC-033. 1단계 이후 제출 범위
+- **Related Requirement:** DEC-017, PRD 전체 REQ/NFR.
+- **Issue:** 1단계(RUN) 완료 후 나머지 요구사항의 범위.
+- **Decision (2026-12-09):** RUN 흐름 검증은 1단계 완료다. PRD의 나머지 요구사항을 제출 범위에서 빼는 것은 승인되지 않았다. 마감까지 구현·검증을 계속하며, 다음 우선순위는 파일 접근 → 규칙 → 브라우저 경고·근거 표시 흐름이다. 토큰 마스킹이나 샘플 데이터는 위험 탐지 검증으로 집계하지 않는다.
+- **Reason:** 사용자 결정.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** —
+
+### DEC-034. OpenFile / ListOpenFiles (DEC-004 C-8)
+- **Related Requirement:** REQ-FILE-4, REQ-DASH-4, CON-daemon-api(ListOpenFiles, 필드 미기재).
+- **Issue:** Open Files 보기에 필요한 RPC·메시지 필드가 PDF에 없다(DEC-004에서 보류).
+- **Decision (2026-12-09):** C-8 추천안: `OpenFile { ProcessRef process = 1; int32 fd = 2; string path = 3; uint32 flags = 4; bool existing_at_attach = 5; }`, `rpc ListOpenFiles(ListOpenFilesRequest{ session_id = 1 }) returns (ListOpenFilesResponse{ repeated OpenFile files = 1 })`. v1 additive.
+- **Reason:** 사용자 결정. 검증 기준: 파일을 열고 있는 동안 목록에 나오고, 닫으면 사라진다.
+- **Impact:** proto, 데몬 registry(열린 파일 상태), API, monitor·대시보드.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증 대기
+
+### DEC-035. 데스크톱 알림 구현
+- **Related Requirement:** REQ-ALERT-5, DEC-032.
+- **Options:** (A) `notify-send` 명령 호출(새 의존성 없음) (B) D-Bus crate 추가.
+- **Decision (2026-12-09):** A. 알림 호출 실패가 수집이나 대시보드 경고를 막지 않는다(실패 시 한 번 경고 후 계속). 호출 경로 검증과 실제 팝업 표시 여부는 따로 기록한다.
+- **Reason:** 사용자 결정.
+- **Impact:** monitor `run`·`monitor`.
+- **Decided by:** 사용자
+- **Status:** 확인 대기
+- **Verification:** 검증 대기
+
+### DEC-036. 일정과 검증된 제출본의 분리
+- **Related Requirement:** 과제 제출 조건(마감 2026-12-10 15:00 KST).
+- **Decision (2026-12-09):** 13:30 기능 동결을 취소하고 15:00 KST까지 구현·검증을 계속한다(사용자). 기능이 통과할 때마다 제출 파일·README·검증 결과를 갱신한다. 마감까지 검증하지 못한 변경은 마지막으로 검증된 제출본에 섞지 않는다. 방식(Claude 가정): 검증된 상태는 `feature/001-daemon-build-skeleton` 브랜치 커밋으로 유지하고, 새 기능은 별도 브랜치(`feature/002-file-alerts` 등)에서 작업해 검증 후에만 합친다. 남은 PRD 항목은 미구현 또는 미검증으로 기록한다.
+- **Reason:** 사용자 결정(일정·원칙).
+- **Decided by:** 사용자(일정) / Claude 가정(브랜치 방식)
+- **Status:** 확인 대기
+- **Verification:** —

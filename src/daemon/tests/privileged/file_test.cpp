@@ -282,7 +282,8 @@ TEST(FileProbeTest, ReadsAreAggregatedPerHandle) {
 
 // REQ-FILE-3: create, delete, rename and truncate, successful and failing,
 // each recorded once with absolute paths (relative arguments resolved
-// against the working directory).
+// against the working directory). Both the plain and the *at syscalls are
+// used, since a hooked kernel function can be inlined into one syscall path.
 TEST(FileProbeTest, ChangesAreRecordedOnce) {
   ASSERT_EQ(geteuid(), 0U) << "run with sudo";
   const TempDir dir;
@@ -309,11 +310,11 @@ TEST(FileProbeTest, ChangesAreRecordedOnce) {
       return 2;
     }
     close(fd);
-    unlink("sub/renamed.txt");                                       // unlink
-    rmdir("sub");                                                    // unlink (directory)
-    unlink("missing.txt");                                           // fails: ENOENT
-    rename("missing.txt", "other.txt");                              // fails: ENOENT
-    mkdir("existing.txt", 0700);                                     // fails: EEXIST
+    unlink("sub/renamed.txt");                                 // unlink
+    unlinkat(AT_FDCWD, "sub", AT_REMOVEDIR);                   // unlink (directory), via unlinkat
+    unlinkat(AT_FDCWD, "missing.txt", 0);                      // fails: ENOENT, via unlinkat
+    renameat(AT_FDCWD, "missing.txt", AT_FDCWD, "other.txt");  // fails: ENOENT, via renameat
+    mkdirat(AT_FDCWD, "existing.txt", 0700);                   // fails: EEXIST, via mkdirat
     fd = open("nodir/x.txt", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);  // fails: ENOENT
     return fd < 0 ? 0 : 3;
   };
@@ -348,7 +349,19 @@ TEST(FileProbeTest, ChangesAreRecordedOnce) {
       {v1::FileChange::OP_CREATE, d + "/existing.txt", "", -EEXIST, true},
       {v1::FileChange::OP_CREATE, d + "/nodir/x.txt", "", -ENOENT, false},
   };
-  ASSERT_EQ(seen.size(), expected.size());
+  // Lists both sides so a mismatch shows which operation differs.
+  const auto show = [&](const std::vector<Seen>& list) {
+    std::string text;
+    for (const Seen& s : list) {
+      text += "  " + v1::FileChange::Op_Name(s.op) + " " + s.path +
+              (s.new_path.empty() ? "" : " -> " + s.new_path) +
+              " result=" + std::to_string(s.result) + (s.is_directory ? " dir" : "") + "\n";
+    }
+    return text;
+  };
+  ASSERT_EQ(seen.size(), expected.size()) << "seen:\n"
+                                          << show(seen) << "expected:\n"
+                                          << show(expected);
   for (std::size_t i = 0; i < expected.size(); ++i) {
     SCOPED_TRACE(i);
     EXPECT_EQ(seen[i].op, expected[i].op);

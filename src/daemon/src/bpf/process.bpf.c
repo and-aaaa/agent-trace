@@ -576,10 +576,15 @@ int BPF_PROG(on_rename_exit, int olddfd, struct filename *from, int newdfd, stru
   return change_end(ret);
 }
 
-SEC("fentry/do_sys_truncate")
-int BPF_PROG(on_truncate_enter, const char *pathname, loff_t length) {
+// truncate(2) and ftruncate(2) are hooked at their x86_64 syscall entry
+// points: do_sys_truncate and do_sys_ftruncate exist in BTF but are inlined
+// into one of their syscall paths on kernel 6.18, so a hook there misses
+// calls (DEV_LOG 2026-12-10).
+SEC("fentry/__x64_sys_truncate")
+int BPF_PROG(on_truncate_enter, const struct pt_regs *regs) {
   struct at_file_change *p = change_begin(AT_CHANGE_TRUNCATE, 0, AT_FDCWD_VALUE);
   if (p) {
+    const char *pathname = (const char *)BPF_CORE_READ(regs, di);
     long n = bpf_probe_read_user_str(p->path, sizeof(p->path), pathname);
     p->path_len = n > 0 ? (__u32)n : 0;
     p->path_truncated = n == sizeof(p->path) ? 1 : 0;
@@ -587,21 +592,17 @@ int BPF_PROG(on_truncate_enter, const char *pathname, loff_t length) {
   return 0;
 }
 
-SEC("fexit/do_sys_truncate")
-int BPF_PROG(on_truncate_exit, const char *pathname, loff_t length, int ret) {
-  return change_end(ret);
-}
+SEC("fexit/__x64_sys_truncate")
+int BPF_PROG(on_truncate_exit, const struct pt_regs *regs, long ret) { return change_end(ret); }
 
-SEC("fentry/do_sys_ftruncate")
-int BPF_PROG(on_ftruncate_enter, unsigned int fd, loff_t length, int small) {
+SEC("fentry/__x64_sys_ftruncate")
+int BPF_PROG(on_ftruncate_enter, const struct pt_regs *regs) {
   struct at_file_change *p = change_begin(AT_CHANGE_TRUNCATE, 0, AT_FDCWD_VALUE);
   if (p) {
-    p->fd = (__s32)fd;
+    p->fd = (__s32)BPF_CORE_READ(regs, di);
   }
   return 0;
 }
 
-SEC("fexit/do_sys_ftruncate")
-int BPF_PROG(on_ftruncate_exit, unsigned int fd, loff_t length, int small, int ret) {
-  return change_end(ret);
-}
+SEC("fexit/__x64_sys_ftruncate")
+int BPF_PROG(on_ftruncate_exit, const struct pt_regs *regs, long ret) { return change_end(ret); }

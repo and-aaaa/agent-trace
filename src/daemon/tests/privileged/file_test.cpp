@@ -3,6 +3,7 @@
 // `make build-tests`). Only fake values are written to the test files.
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -305,11 +306,20 @@ TEST(FileProbeTest, ChangesAreRecordedOnce) {
     if (truncate("sub/renamed.txt", 0) != 0) {  // truncate (path)
       return 4;
     }
+    // A mapped file keeps its handle open after close(), so its fd number is
+    // reused by the next open while both handles are open.
+    const int mapped_fd = open("existing.txt", O_RDONLY | O_CLOEXEC);
+    void* map = mmap(nullptr, 1, PROT_READ, MAP_PRIVATE, mapped_fd, 0);
+    close(mapped_fd);
     fd = open("sub/renamed.txt", O_WRONLY | O_CLOEXEC);
+    if (fd != mapped_fd || map == MAP_FAILED) {
+      return 5;
+    }
     if (ftruncate(fd, 1) != 0) {  // truncate (fd)
       return 2;
     }
     close(fd);
+    munmap(map, 1);
     unlink("sub/renamed.txt");                                 // unlink
     unlinkat(AT_FDCWD, "sub", AT_REMOVEDIR);                   // unlink (directory), via unlinkat
     unlinkat(AT_FDCWD, "missing.txt", 0);                      // fails: ENOENT, via unlinkat

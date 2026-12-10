@@ -599,7 +599,19 @@ SEC("fentry/__x64_sys_ftruncate")
 int BPF_PROG(on_ftruncate_enter, const struct pt_regs *regs) {
   struct at_file_change *p = change_begin(AT_CHANGE_TRUNCATE, 0, AT_FDCWD_VALUE);
   if (p) {
-    p->fd = (__s32)BPF_CORE_READ(regs, di);
+    __s32 fd = (__s32)BPF_CORE_READ(regs, di);
+    p->fd = fd;
+    // The struct file behind fd: the fd number alone is ambiguous once a
+    // handle outlives its descriptor (a mapped file closed by fd stays open).
+    struct task_struct *task = bpf_get_current_task_btf();
+    struct fdtable *fdt = BPF_CORE_READ(task, files, fdt);
+    unsigned int max_fds = BPF_CORE_READ(fdt, max_fds);
+    if (fd >= 0 && (unsigned int)fd < max_fds) {
+      struct file **fds = BPF_CORE_READ(fdt, fd);
+      struct file *file = 0;
+      bpf_probe_read_kernel(&file, sizeof(file), &fds[fd]);
+      p->file = (__u64)file;
+    }
   }
   return 0;
 }

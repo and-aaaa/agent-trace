@@ -271,8 +271,12 @@ TEST_F(RegistryFileTest, FileChanges) {
                                               "a.txt", "/tmp/b.txt", 0));
   registry_.on_file_change(file_change_record(1, kRootPid, kRootStartNs, 3001, AT_CHANGE_UNLINK,
                                               "gone.txt", "", -ENOENT));
+  // ftruncate(3) finds the handle by its struct file, not by the fd number:
+  // another handle (kFile + 16) still holds fd 3 after being mapped and closed.
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2003, "/srv/mapped.so", O_RDONLY, 3, kFile + 16));
   registry_.on_file_change(
-      file_change_record(1, kRootPid, kRootStartNs, 3002, AT_CHANGE_TRUNCATE, "", "", 0, 3));
+      file_change_record(1, kRootPid, kRootStartNs, 3002, AT_CHANGE_TRUNCATE, "", "", 0, 3, kFile));
   std::vector<v1::FileChange> changes;
   for (const v1::Event& e : events()) {
     if (e.has_file_change()) {

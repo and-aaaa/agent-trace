@@ -187,7 +187,7 @@ inline at_file_change file_change_record(std::uint32_t session_index, std::uint3
                                          std::uint64_t start_ns, std::uint64_t time_ns,
                                          std::uint32_t op, const std::string& path,
                                          const std::string& new_path, std::int32_t result,
-                                         std::int32_t fd = -1) {
+                                         std::int32_t fd = -1, std::uint64_t file = 0) {
   at_file_change r{};
   r.header.type = AT_EVENT_FILE_CHANGE;
   r.header.session_id = session_index;
@@ -198,6 +198,7 @@ inline at_file_change file_change_record(std::uint32_t session_index, std::uint3
   r.result = result;
   r.op = op;
   r.fd = fd;
+  r.file = file;
   r.dfd = AT_FDCWD_VALUE;
   r.new_dfd = AT_FDCWD_VALUE;
   path.copy(r.path, sizeof(r.path) - 1);

@@ -520,3 +520,13 @@ RUN ② 읽기: `agent-trace run -- cat .env`
 
 한계: x86_64 전용 진입점(다른 아키텍처는 미지원), 32비트 호환 시스템 호출 미기록. 미확인: 브라우저 표시, 제출 사본 특권 테스트.
 
+
+## 2026-12-10 — FILE-3 실제 데몬 확인과 ftruncate 경로 버그
+
+제출 사본 `771db1d` 클린 재빌드: `make clean`/`make`/`make test`(데몬 59, 모니터 23)/`make build-tests`/`make lint-monitor` 모두 exit 0 (첫 시도의 `make` exit 2는 스크립트에 cargo PATH가 없어 생긴 127, 코드 문제 아님). 사용자가 데몬 재시작(`771db1d-dirty`).
+
+Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'echo FAKE_NOTE=1 > notes.txt; mkdir archive; mv notes.txt archive/notes-old.txt; truncate -s 0 archive/notes-old.txt; rm archive/notes-old.txt; rmdir archive; rm missing.txt'` (세션 `01a25dbe-dddf-7ef5-a131-df24502b04e7`, 452 events, exit 0). API의 file_change 7건 중 6건 정상(create 파일·디렉터리, rename, unlink 파일·디렉터리, 실패한 unlink -2).
+
+버그: truncate의 경로가 `/usr/lib/locale/C.utf8/LC_CTYPE`로 기록됨. `truncate` 프로그램은 로케일 파일을 fd 3으로 열어 mmap 후 닫는다 — 매핑이 핸들을 잡고 있어 `__fput`이 종료 때까지 오지 않으므로 fd 3 핸들이 여럿 "열림"으로 남고, fd 번호로 핸들을 찾던 코드가 다른 핸들을 골랐다. 특권 테스트는 이 상황을 만들지 않아 통과했었다.
+
+수정(브랜치 `feature/004-file-changes`): ftruncate 진입에서 `task->files->fdt->fd[fd]`로 struct file 주소를 읽어 레코드에 넣고, 사용자 공간은 그 주소로 핸들을 찾는다(없으면 `/proc/<pid>/fd`). 단위 테스트에 같은 fd의 두 핸들, 특권 테스트에 mmap 후 close → 같은 fd 재사용 → ftruncate 단계 추가. 일반 권한: build-tests 0, test 59 통과, fmt-check 0. 제출 브랜치는 수정 검증 전까지 `771db1d`에 둔다.

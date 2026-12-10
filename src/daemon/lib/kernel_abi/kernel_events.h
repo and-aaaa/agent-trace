@@ -125,6 +125,7 @@ struct at_file_change {
   __u8 path_truncated;
   __u8 new_path_truncated;
   __u8 pad;
+  __u64 file; /* ftruncate: struct file address of fd (matches at_file_open.file), 0 if unknown */
   char path[AT_PATH_MAX];     /* as passed to the syscall (may be relative) */
   char new_path[AT_PATH_MAX]; /* rename only */
 };

@@ -395,13 +395,10 @@ void Registry::on_file_change(const at_file_change& record) {
     return;
   }
   if (record.fd >= 0) {
-    // ftruncate: the path of the descriptor, from the session's open
-    // handles, else from /proc (best effort).
-    const ProcessKey key{.pid = pid, .ticks = ticks(record.header.process_start_time_ns)};
-    for (const auto& [file, handle] : active->files) {
-      if (handle.process == key && handle.fd == record.fd) {
-        path = handle.path;
-      }
+    // ftruncate: the path of the handle behind the descriptor, else from
+    // /proc (best effort).
+    if (auto it = active->files.find(record.file); record.file != 0 && it != active->files.end()) {
+      path = it->second.path;
     }
     if (path.empty()) {
       path = procfs_.fd_path(pid, record.fd);

@@ -395,6 +395,18 @@ void Registry::on_cwd(const at_cwd& record) {
   pending_cwd_[record.header.tid] = std::move(cwd);
 }
 
+void Registry::on_fd_close(const at_fd_close& record) {
+  const std::scoped_lock lock(mutex_);
+  Active* active = find_by_index(record.header.session_id);
+  if (active == nullptr) {
+    return;
+  }
+  const auto it = active->files.find(record.file);
+  if (it != active->files.end() && it->second.fd == record.fd) {
+    it->second.fd_closed = true;
+  }
+}
+
 void Registry::on_file_change(const at_file_change& record) {
   const std::uint32_t pid = record.header.tgid;
   const std::uint32_t path_len = record.path_len > 0 ? record.path_len - 1 : 0;
@@ -544,6 +556,9 @@ std::optional<std::vector<v1::OpenFile>> Registry::list_open_files(std::string_v
     }
     std::vector<v1::OpenFile> files;
     for (const auto& [file, handle] : active.files) {
+      if (handle.fd_closed) {
+        continue;
+      }
       v1::OpenFile& f = files.emplace_back();
       f.mutable_process()->set_pid(handle.process.pid);
       f.mutable_process()->set_start_time_ticks(handle.process.ticks);

@@ -233,6 +233,31 @@ TEST_F(RegistryFileTest, SummariesAndOpenFiles) {
 
 // Handles still open when the last process exits are closed from the
 // kernel's table before the session ends.
+// REQ-FILE-4: close(fd) removes the entry even while a memory mapping keeps
+// the handle open; the close summary still comes at the handle's last close.
+TEST_F(RegistryFileTest, ClosedFdLeavesOpenFilesBeforeTheHandleCloses) {
+  const std::string id = start();
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2000, "/srv/lib.so", O_RDONLY, 4, kFile));
+  at_fd_close other{};
+  other.header.session_id = 1;
+  other.file = kFile;
+  other.fd = 5;  // a dup of the handle, not the fd it was opened as
+  registry_.on_fd_close(other);
+  ASSERT_EQ(registry_.list_open_files(id)->size(), 1U);
+
+  at_fd_close closed = other;
+  closed.fd = 4;
+  registry_.on_fd_close(closed);
+  EXPECT_TRUE(registry_.list_open_files(id)->empty());
+  EXPECT_EQ(events().size(), 2U);  // exec, open: no close event yet
+
+  registry_.on_file_close(file_close_record(1, kRootPid, kRootStartNs, 3000, kFile, state(0, 0)));
+  const auto e = events();
+  ASSERT_TRUE(e.back().has_file_close());
+  EXPECT_EQ(e.back().file_close().path(), "/srv/lib.so");
+}
+
 TEST_F(RegistryFileTest, OpenHandlesAreClosedAtSessionEnd) {
   start();
   registry_.on_file_open(

@@ -370,6 +370,52 @@ int BPF_PROG(on_fput, struct file *file) {
   return 0;
 }
 
+// The struct file behind fd in the current task's descriptor table, or 0.
+static __always_inline __u64 fd_file(__s32 fd) {
+  struct task_struct *task = bpf_get_current_task_btf();
+  struct fdtable *fdt = BPF_CORE_READ(task, files, fdt);
+  unsigned int max_fds = BPF_CORE_READ(fdt, max_fds);
+  if (fd < 0 || (unsigned int)fd >= max_fds) {
+    return 0;
+  }
+  struct file **fds = BPF_CORE_READ(fdt, fd);
+  struct file *file = 0;
+  bpf_probe_read_kernel(&file, sizeof(file), &fds[fd]);
+  return (__u64)file;
+}
+
+// close(fd): the descriptor goes away even if the handle stays open through a
+// memory mapping, so Open Files must drop it here and not wait for __fput
+// (REQ-FILE-4). Only the opener's own fd number is reported.
+SEC("fentry/__x64_sys_close")
+int BPF_PROG(on_close_enter, const struct pt_regs *regs) {
+  struct bpf_pidns_info ns = {};
+  if (!current_member(&ns)) {
+    return 0;
+  }
+  __s32 fd = (__s32)BPF_CORE_READ(regs, di);
+  __u64 key = fd_file(fd);
+  if (key == 0) {
+    return 0;
+  }
+  struct at_open_file *state = bpf_map_lookup_elem(&open_files, &key);
+  if (!state || state->tgid != ns.tgid || state->fd != fd) {
+    return 0;
+  }
+  struct at_fd_close *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e) {
+    count_drop(state->session_id);
+    return 0;
+  }
+  fill_header(&e->header, AT_EVENT_FD_CLOSE, state->session_id, ns.tgid, ns.pid,
+              state->process_start_time_ns);
+  e->file = key;
+  e->fd = fd;
+  e->pad = 0;
+  bpf_ringbuf_submit(e, 0);
+  return 0;
+}
+
 static __always_inline void count_io(struct at_io_counters *c, __u64 requested, long ret) {
   __sync_fetch_and_add(&c->calls, 1);
   __sync_fetch_and_add(&c->requested_bytes, requested);
@@ -816,15 +862,7 @@ int BPF_PROG(on_ftruncate_enter, const struct pt_regs *regs) {
     p->fd = fd;
     // The struct file behind fd: the fd number alone is ambiguous once a
     // handle outlives its descriptor (a mapped file closed by fd stays open).
-    struct task_struct *task = bpf_get_current_task_btf();
-    struct fdtable *fdt = BPF_CORE_READ(task, files, fdt);
-    unsigned int max_fds = BPF_CORE_READ(fdt, max_fds);
-    if (fd >= 0 && (unsigned int)fd < max_fds) {
-      struct file **fds = BPF_CORE_READ(fdt, fd);
-      struct file *file = 0;
-      bpf_probe_read_kernel(&file, sizeof(file), &fds[fd]);
-      p->file = (__u64)file;
-    }
+    p->file = fd_file(fd);
   }
   return 0;
 }

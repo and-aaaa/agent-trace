@@ -132,6 +132,7 @@ void run_session(
       .file_close = [&](const at_file_close& r) { registry.on_file_close(r); },
       .file_change = [&](const at_file_change& r) { registry.on_file_change(r); },
       .cwd = [&](const at_cwd& r) { registry.on_cwd(r); },
+      .fd_close = [&](const at_fd_close& r) { registry.on_fd_close(r); },
   };
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
   while (registry.is_active(session->id()) && std::chrono::steady_clock::now() < deadline) {
@@ -517,6 +518,73 @@ TEST(FileProbeTest, OpenFilesListsAFileOnlyWhileItIsOpen) {
   ASSERT_NO_FATAL_FAILURE(run_session(shell(script), *rules, run, listed));
   EXPECT_TRUE(seen_open) << "the open file was never listed";
   EXPECT_TRUE(seen_closed_after_open) << "the file stayed listed after close";
+}
+
+// REQ-FILE-4: a file mapped and then closed by fd is no longer listed while
+// the mapping keeps it open (libraries and locale files do this).
+TEST(FileProbeTest, MappedFileLeavesOpenFilesWhenItsFdCloses) {
+  ASSERT_EQ(geteuid(), 0U) << "run with sudo";
+  const TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  const std::string path = dir.path() + "/mapped.txt";
+  const std::string closed_mark = dir.path() + "/fd-closed";
+  const std::string unmap_mark = dir.path() + "/unmapping";
+  write_file(path, "fake mapped content\n");
+  auto rules = rules::RuleSet::parse("", "empty.toml");
+  ASSERT_TRUE(rules.has_value());
+
+  const auto body = [&]() -> int {
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+      return 10;
+    }
+    void* map = mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (map == MAP_FAILED) {
+      return 11;
+    }
+    usleep(1'000'000);
+    close(fd);
+    write_file(closed_mark, "");
+    usleep(1'500'000);
+    write_file(unmap_mark, "");
+    munmap(map, 4096);
+    usleep(500'000);
+    return 0;
+  };
+  bool seen_open = false;
+  bool gone_while_mapped = false;
+  bool listed_while_mapped = false;
+  const auto listed = [&](session::Registry& registry, const std::string& id) {
+    const auto files = registry.list_open_files(id);
+    if (!files.has_value()) {
+      return;
+    }
+    bool present = false;
+    for (const v1::OpenFile& f : *files) {
+      if (f.path() == path) {
+        present = true;
+      }
+    }
+    const bool fd_closed = access(closed_mark.c_str(), F_OK) == 0;
+    const bool unmapping = access(unmap_mark.c_str(), F_OK) == 0;
+    if (present && !fd_closed) {
+      seen_open = true;
+    }
+    if (fd_closed && !unmapping) {
+      (present ? listed_while_mapped : gone_while_mapped) = true;
+    }
+  };
+  Recording run;
+  ASSERT_NO_FATAL_FAILURE(run_session(body, *rules, run, listed));
+  EXPECT_EQ(run.exit_code, 0);
+  EXPECT_TRUE(seen_open) << "the mapped file was never listed while its fd was open";
+  EXPECT_TRUE(gone_while_mapped) << "never checked between close(fd) and munmap";
+  EXPECT_FALSE(listed_while_mapped) << "still listed after close(fd) while only mapped";
+  bool closed = false;
+  for (const v1::Event& e : run.events) {
+    closed = closed || (e.has_file_close() && e.file_close().path() == path);
+  }
+  EXPECT_TRUE(closed) << "the handle's last close (munmap) was not recorded";
 }
 
 }  // namespace

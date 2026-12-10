@@ -29,6 +29,7 @@ class ProcessProbe final : public session::Kernel {
     std::function<void(const at_file_close&)> file_close;
     std::function<void(const at_file_change&)> file_change;
     std::function<void(const at_cwd&)> cwd;
+    std::function<void(const at_fd_close&)> fd_close;
   };
 
   // Opens, loads, and attaches the programs (root needed).

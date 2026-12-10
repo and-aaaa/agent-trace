@@ -126,6 +126,9 @@ class Registry {
   void on_file_change(const at_file_change& record);
   // The working directory of the thread's next failed open (AT_EVENT_CWD).
   void on_cwd(const at_cwd& record);
+  // The opener closed the handle's fd: no longer listed in Open Files, even if
+  // a memory mapping keeps the handle open until its last close.
+  void on_fd_close(const at_fd_close& record);
   // Emits a non-final FileIoSummary for each open regular-file handle whose
   // counters changed since the last summary (call at least every 2 s).
   void report_io();
@@ -161,7 +164,8 @@ class Registry {
     std::string path;
     std::uint32_t flags = 0;
     bool regular = false;
-    at_io_counters read{};  // last reported totals
+    bool fd_closed = false;  // listed in Open Files only while false
+    at_io_counters read{};   // last reported totals
     at_io_counters write{};
   };
   struct Active {

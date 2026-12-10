@@ -26,7 +26,8 @@ enum at_event_type {
   AT_EVENT_FILE_OPEN = 4,
   AT_EVENT_FILE_CLOSE = 5,
   AT_EVENT_FILE_CHANGE = 6,
-  AT_EVENT_CWD = 7, /* working directory of the thread's next failed open */
+  AT_EVENT_CWD = 7,      /* working directory of the thread's next failed open */
+  AT_EVENT_FD_CLOSE = 8, /* close() of the descriptor a handle was opened as */
 };
 
 struct at_event_header {
@@ -101,6 +102,16 @@ struct at_file_close {
   struct at_event_header header; /* tgid/start time: the process that opened it */
   __u64 file;
   struct at_open_file state;
+};
+
+/* close(fd) by the process that opened the handle as fd (REQ-FILE-4). The
+ * handle may stay open after this (a memory mapping keeps it); its last close
+ * is AT_EVENT_FILE_CLOSE. */
+struct at_fd_close {
+  struct at_event_header header;
+  __u64 file;
+  __s32 fd;
+  __u32 pad;
 };
 
 /* File changes (REQ-FILE-3). op values match the contract's FileChange.Op. */

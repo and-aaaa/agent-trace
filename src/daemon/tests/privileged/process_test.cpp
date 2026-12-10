@@ -72,6 +72,7 @@ TEST(ProcessProbeTest, RunSessionRecordsTheProcessTree) {
       .file_close = [&](const at_file_close& r) { registry.on_file_close(r); },
       .file_change = [&](const at_file_change& r) { registry.on_file_change(r); },
       .cwd = [&](const at_cwd& r) { registry.on_cwd(r); },
+      .fd_close = [&](const at_fd_close& r) { registry.on_fd_close(r); },
   };
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   while (registry.is_active(session->id()) && std::chrono::steady_clock::now() < deadline) {

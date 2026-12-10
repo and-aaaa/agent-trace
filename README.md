@@ -1,19 +1,10 @@
 # agent-trace
 
-Local observability for a command and its child processes on Linux. Run a
-command (for example an AI coding agent) under `agent-trace run`, and see in a
-local dashboard which programs it started, which files they opened and read,
-and which of those actions matched a risk rule. Events are collected with
-eBPF by a root daemon (`agent-traced`), stored in SQLite, and shown by a local
-web dashboard on `127.0.0.1` only.
+Linux에서 명령 하나와 그 자식 프로세스들이 실제로 한 일을 로컬에서 기록하고 보여 주는 도구다. 명령(예: AI 코딩 에이전트)을 `agent-trace run`으로 실행하면, 그 명령이 어떤 프로그램을 시작했고 어떤 파일을 열고 읽었는지, 그중 어떤 동작이 위험 규칙에 걸렸는지를 로컬 대시보드에서 볼 수 있다. 이벤트는 root로 실행되는 데몬(`agent-traced`)이 eBPF로 수집해 SQLite에 저장하고, 대시보드는 `127.0.0.1`에서만 열린다.
 
-This is an assignment prototype built from `PRD.md`. What works today and what
-is missing is listed under [Implementation status](#implementation-status).
+`PRD.md`를 바탕으로 만든 과제용 프로토타입이다. 지금 되는 것과 빠진 것은 [구현 현황](#구현-현황)에 정리했다.
 
-Related documents: `PRD.md` (the supplied PRD, converted from PDF; not
-edited), `DECISION.md` (gaps, interpretations, user decisions and Claude's
-assumptions), `docs/DEV_LOG.md` (every command run and its result),
-`CLAUDE.md` (working rules for this assignment).
+관련 문서: `PRD.md`(제공된 PRD를 PDF에서 변환한 원문, 수정하지 않음), `DECISION.md`(PRD의 빈칸·해석, 사용자 결정, Claude의 가정), `docs/DEV_LOG.md`(실행한 모든 명령과 결과), `CLAUDE.md`(이 과제의 작업 규칙).
 
 ---
 
@@ -26,9 +17,9 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
 ## 처음 실행하기
 
 아래 명령은 모두 개발 PC(WSL 2 Ubuntu 24.04)에서 실제로 실행해 확인한 것이다.
-`sudo`가 붙은 명령은 관리자 권한이 필요하다. 처음 한 번은 [Development environment](#development-environment)의 패키지 설치가 필요하다.
+`sudo`가 붙은 명령은 관리자 권한이 필요하다. 처음 한 번은 [개발 환경](#개발-환경)의 패키지 설치가 필요하다.
 
-0. 새 PC 준비 (한 번만). [Development environment](#development-environment)의 apt 패키지를 설치한 뒤, 대시보드 빌드 도구를 일반 권한으로 설치하고 제출 ZIP을 푼다:
+0. 새 PC 준비 (한 번만). [개발 환경](#개발-환경)의 apt 패키지를 설치한 뒤, 대시보드 빌드 도구를 일반 권한으로 설치하고 제출 ZIP을 푼다:
    ```sh
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.1
    source ~/.cargo/env
@@ -149,81 +140,68 @@ critical 경고가 생기면 데스크톱 알림(`notify-send`, 패키지 `libno
 
 ---
 
-## Implementation status
+## 구현 현황
 
-Status words: **verified** = run on the development machine, real kernel
-events, result checked (evidence in `docs/DEV_LOG.md`); **unit-tested** =
-logic covered by unprivileged tests only; **not implemented**.
+상태 표기: **verified(검증됨)** = 개발 PC에서 실제 커널 이벤트로 실행해 결과를 확인함(근거는 `docs/DEV_LOG.md`), **unit-tested(단위 테스트)** = 특권 없는 테스트로 로직만 확인함, **not implemented(미구현)**.
 
-The user's reading of the client's goal (see what actually happened on the
-machine after delegating work to an AI agent) is recorded separately from the
-PRD requirements in `DECISION.md` DEC-040; it set the verification bar for
-alerts (program, time, file, action, and reason visible; opened vs read told
-apart; out-of-scope actions not mistaken for "clean").
+의뢰인의 목적에 대한 사용자의 해석(AI 에이전트에게 일을 맡긴 뒤 그 컴퓨터에서 실제로 무슨 일이 있었는지 확인)은 PRD 요구사항과 따로 `DECISION.md` DEC-040에 기록했다. 경고 검증 기준(프로그램·시간·파일·동작·이유가 보일 것, 열기와 읽기를 구분할 것, 수집 범위 밖의 동작을 "문제없음"으로 오해하지 않게 할 것)은 이 해석에서 정했다.
 
-| Requirement | Status | Evidence / what is missing |
+| 요구사항 | 상태 | 근거 / 빠진 것 |
 |---|---|---|
-| REQ-SESS (RUN sessions), REQ-PROC (fork/exec/exit), REQ-STORE-1/3 (SQLite, masking) | verified | DEV_LOG 2026-12-09 "DEC-017 E2E" and 2026-12-10 runs: real `run` sessions, masking `--token=***`, exit code passed through, reopened after daemon restart |
-| REQ-SESS-4 `stop` (CLI and dashboard button) | verified for RUN via `agent-trace stop` | real session (daemon `7594263`): `run -- sh -c 'loop 20 × (write tick, cat notes.txt, sleep 1); exit 7'`, `stop` at tick 5 → status `stopped`, ended time = stop time, stored events stay at 682 while the command keeps running to tick 20; `run` waits and returns the command's exit code 7; a second `stop` also exits 0 (idempotent). Dashboard: "Stop session" opens a confirmation ("Only recording stops. The running program keeps running."); Cancel keeps the session active, Stop ends recording while the command keeps running (browser, merge `7ca7f15`). (first browser try stopped without the dialog because the old dashboard was cached; see the Ctrl+Shift+R tip under "바꾸고 싶을 때 어디서 시작하나") |
-| REQ-FILE-1 open/close with path, flags, result | verified for paths relative to the working directory or absolute; exception below | privileged tests `OpenOnlyAndReadAreRecordedAndAlerted`, `FailedOpensInTwoDirectoriesAreDistinguished` (ENOENT, EACCES, failed create; same relative path in two folders); browser: each failure shown with its folder and reason. **Exception (DEC-043):** a relative path is made absolute only with the working directory read at the call. When that base is unknown — a path relative to a directory fd (`openat(dirfd, …)`, `unlinkat(dirfd, …)`), or the directory could not be read — the path is not guessed: it is stored relative and shown as "relative path only; base directory unknown". Seen on a real kernel for the dir-fd case; the unreadable-directory case is unit-tested only |
-| REQ-FILE-2 per-handle read/write totals | verified | `FileProbeTest.ReadsAreAggregatedPerHandle`: 10 × 4096 B from 30 000 B → 10 calls, 40 960 requested, 30 000 actual |
-| REQ-FILE-3 create/unlink/rename/truncate | verified | privileged tests `ChangesAreRecordedOnce`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished`, `FailedOpensInTwoDirectoriesAreDistinguished` (8/8); browser: `rm target.txt` in two folders shown as two absolute paths; failed creates shown with folder and ENOENT |
-| REQ-FILE-4 Open Files | verified for the usual RUN open/close flow; remaining scope below | privileged tests `OpenFilesListsAFileOnlyWhileItIsOpen`, `MappedFileLeavesOpenFilesWhenItsFdCloses` (9/9). Browser with `/proc/<pid>/fd` at the same moments: `sh -c 'exec 3< notes.txt; sleep 20; exec 3<&-; sleep 45'` lists only `notes.txt` (fd 3) while it is open, then "No files opened by this session are open now"; libraries and locale files still mapped after `close()` are not listed (DEC-045). **Remaining scope (not verified / not handled):** inherited fds (a child's copy is not a separate row); `dup`/`dup2` copies (not separate rows; closing a copy does not remove the row); special closes — `close_range`, an fd replaced by `dup2`, close-on-exec — remove the row only at the handle's last close or session end; WATCH condition (files already open at attach) not implemented |
-| REQ-FILE-5 covered I/O calls | verified for read/readv; listed below | not covered: mmap, sendfile, splice, io_uring |
-| REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; default path verified: rules installed to `/etc/agent-trace/rules.toml`, daemon started without `--rules` → `9 rule(s) loaded from /etc/agent-trace/rules.toml` (final reproduction) |
-| REQ-ALERT-3 evaluated before storage, stored with the event | verified | real `run` sessions: alerts stored, shown, and shown again after restart; two-rule case unit-tested |
-| REQ-ALERT-4 default rules | file rules verified for `.env`; others unit-tested | `RulesDefault.PackagedRulesParse`; `docker.sock` rule loads but cannot fire (unix_connect not collected) |
-| REQ-ALERT-5 desktop notifications | call path verified; popup not shown on WSL | `run` calls `notify-send` once per critical alert of its session and `monitor` does not repeat run sessions (fake notifier: run 1 call, monitor 0); without a notification service they print one warning and continue (DEV_LOG 2026-12-10). WSLg has no `org.freedesktop.Notifications` service, so no popup appears there; check on a Linux desktop. Dashboard link in the notification assumes port 8730 |
-| REQ-DASH-1/2/3 list, timeline, filters | verified except the domain filter | browser: Type filter (File change), Path filter (`/tmp/agent-trace-demo-failed/**`), Process filter present, dark/light theme switch. Domain filter not implemented (no network events, REQ-NET) |
-| REQ-DASH-4 Open Files view | verified for the usual RUN open/close flow | browser, live RUN session: the file appears when opened and disappears when its fd is closed; same remaining scope as REQ-FILE-4 |
-| REQ-DASH-5 severity highlight, loss marker | alert highlight verified (critical, warn) | loss marker only unit/visual with fake data |
-| REQ-NET-1..4 network | not implemented | |
-| REQ-WATCH, REQ-CLI `watch`, `daemon start/stop` | not implemented | start the daemon with `sudo build/daemon/agent-traced` |
-| REQ-STORE-2 retention | verified (`retention_days` only) | `retention_days` in `/etc/agent-trace/config.toml` (or `--config <path>`): default 30, 0 keeps everything; sessions that ended earlier are deleted with their events and alerts at start and every 24 h; active sessions are never deleted; an invalid value stops the start with `file:line` (DEC-046). Unit tests `RetentionDeletesOnlySessionsEndedBeforeTheCutoff`, `StoreRetention.ConfigValues`. Real daemon `3c56b72`, separate test DB `retention-test.db`, `retention_days = 1`: of two real sessions, one was moved 2 days back in the test DB; at restart `retention: deleted 1 session(s) …`; API 404 for the old session and its events, the recent one kept with its 13 events; browser list shows only the recent one. The 24 h repeat was not waited for. Other config keys (masking patterns, enable flag) are not implemented and are ignored |
-| REQ-DEMO-1 static demo | deployed by a separate session | https://and-aaaa.github.io/agent-trace-demo/ (example data, built from `ec9ef7c` + demo patch; checked there in a signed-out browser, see `agent-trace-deliverables/HANDOFF-demo.md`); not re-checked in this repository's records |
-| REQ-DEMO-2 CI publishes the demo to Pages from `main` | not implemented | the demo was published by hand, not by CI |
-| REQ-BUILD-2 release tag publishes executables | not implemented | no release |
-| REQ-BUILD-3 no AI agent/service dependency in build or runtime | verified by review | `src/monitor/Cargo.lock` (417 crates): no AI-service crates; no AI-service endpoints in tracked source or build files; daemon build uses the README's apt packages and the libbpf/bpftool submodules only (DEV_LOG 2026-12-10). (Commit trailers name the assistant that wrote the code; that is not a dependency) |
-| NFR-PRIV-1 database file mode 0600, owner root | verified (files used in the tests) | `sudo stat` on `/var/lib/agent-trace`: the folder is `drwx------ root root`; the test DB in use (`retention-test.db` and its `-wal`, `-shm`) and every other test DB there are `600 root:root` |
-| NFR-PRIV-2 dashboard local only | verified | listens on `127.0.0.1:8730` only (not reachable on the WSL address); Host `127.0.0.1:8730`/`localhost:8730` → 200; `evil.example:8730`, `127.0.0.1:9999`, `localhost.evil.example:8730` → 403 |
-| NFR-PRIV-3 no outbound traffic | not verified | needs network collection (REQ-NET), not implemented |
-| NFR-PRIV-4/5 masking on by default; argv and `command_line` masked alike | verified (default on) | `run -- /bin/true --token=… --password …` → `command_line` and argv both `--token=***`, `--password '***'`, raw values 0 times in the API. Turning masking off or custom patterns in `config.toml` not implemented |
-| NFR-PERF-3 `run` start ≤ 200 ms | verified (upper bound) | 20 × `run -- /bin/true`: whole run median 116 ms, max 149 ms (includes session end and summary) |
-| NFR-MEM-1 daemon memory | not verified | idle only: daemon RSS 45 MB; ring buffer configured at 16 MB. The BPF map total was not obtained (the `bpftool -j` summary command failed), and no load test was run |
-| NFR-PERF-1/2/4, NFR-LOSS-1/2, NFR-STOR-1 | not verified | need benchmark/load tests, not run |
-| NFR measurements | not measured | |
-| CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
-| `make lint-daemon` | tool installed; lint failing | clang-tidy-19 19.1.1 installed 2026-12-10. `make lint-daemon`: exit 2, 47 findings, mostly in code from earlier stages (`service.cpp` designated initializers, `main.cpp` headers and complexity); not fixed before the deadline (DEC-041) |
+| REQ-SESS(RUN 세션), REQ-PROC(fork/exec/exit), REQ-STORE-1/3(SQLite, 마스킹) | 검증됨 | DEV_LOG 2026-12-09 "DEC-017 E2E"와 2026-12-10 실행: 실제 `run` 세션, `--token=***` 마스킹, 종료 코드 전달, 데몬 재시작 후 다시 열림 |
+| REQ-SESS-4 `stop`(CLI와 대시보드 버튼) | RUN에서 `agent-trace stop`으로 검증됨 | 실제 세션(데몬 `7594263`): `run -- sh -c '20회 반복(tick 기록, cat notes.txt, sleep 1); exit 7'`, tick 5에서 `stop` → 상태 `stopped`, 종료 시각 = 중지 시각, 명령이 tick 20까지 계속 실행되는 동안 저장된 이벤트는 682개 그대로; `run`은 기다렸다가 명령의 종료 코드 7을 돌려줌; 두 번째 `stop`도 exit 0(멱등). 대시보드: **Stop session** 버튼을 누르면 확인창("Stop observing this session?", "Only recording stops. The running program keeps running.")이 뜨고, **Cancel**은 세션을 `active`로 유지, **Stop**은 기록만 끝내고 명령은 계속 실행(브라우저, 병합 `7ca7f15`). (브라우저 첫 시도에서는 예전 대시보드가 캐시되어 확인창 없이 중지됨; "바꾸고 싶을 때 어디서 시작하나"의 Ctrl+Shift+R 안내 참고) |
+| REQ-FILE-1 open/close의 경로·플래그·결과 | 작업 폴더 기준 상대 경로와 절대 경로는 검증됨; 예외는 아래 | 특권 테스트 `OpenOnlyAndReadAreRecordedAndAlerted`, `FailedOpensInTwoDirectoriesAreDistinguished`(ENOENT, EACCES, 실패한 생성; 두 폴더의 같은 상대 경로); 브라우저: 실패마다 폴더와 이유가 보임. **예외(DEC-043):** 상대 경로는 호출 시점에 읽은 작업 폴더로만 절대 경로로 만든다. 기준 폴더를 모르면 — 디렉터리 fd 기준 경로(`openat(dirfd, …)`, `unlinkat(dirfd, …)`)이거나 작업 폴더를 읽지 못한 경우 — 경로를 추정하지 않고 상대 경로로 저장하며 화면에 "relative path only; base directory unknown"으로 표시한다. 디렉터리 fd 경우는 실제 커널에서 확인, 작업 폴더를 읽지 못한 경우는 단위 테스트로만 확인 |
+| REQ-FILE-2 열린 파일별 읽기/쓰기 합계 | 검증됨 | `FileProbeTest.ReadsAreAggregatedPerHandle`: 30 000 B 파일에서 10 × 4096 B → 10회, 요청 40 960, 실제 30 000 |
+| REQ-FILE-3 create/unlink/rename/truncate | 검증됨 | 특권 테스트 `ChangesAreRecordedOnce`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished`, `FailedOpensInTwoDirectoriesAreDistinguished`(8/8); 브라우저: 두 폴더의 `rm target.txt`가 서로 다른 절대 경로 두 줄로 보임; 실패한 생성은 폴더와 ENOENT로 보임 |
+| REQ-FILE-4 Open Files(열린 파일) | RUN의 일반적인 열기·닫기 흐름은 검증됨; 남은 범위는 아래 | 특권 테스트 `OpenFilesListsAFileOnlyWhileItIsOpen`, `MappedFileLeavesOpenFilesWhenItsFdCloses`(9/9). 같은 시각의 `/proc/<pid>/fd`와 비교한 브라우저 확인: `sh -c 'exec 3< notes.txt; sleep 20; exec 3<&-; sleep 45'`에서 열려 있는 동안 `notes.txt`(fd 3)만 보이고, 닫은 뒤 "No files opened by this session are open now"; `close()` 뒤 메모리 매핑만 남은 라이브러리·로케일 파일은 표시되지 않음(DEC-045). **남은 범위(미검증·미처리):** 상속된 fd(자식의 사본은 별도 행이 아님), `dup`/`dup2` 사본(별도 행이 아니고, 사본을 닫아도 행이 남음), 특수한 닫기 — `close_range`, `dup2`로 덮어쓴 fd, close-on-exec — 는 마지막 닫기나 세션 종료 때에야 행이 빠짐, WATCH 조건(attach 시점에 이미 열린 파일)은 미구현 |
+| REQ-FILE-5 다루는 I/O 호출 | read/readv는 검증됨; 아래 목록 | 미수집: mmap, sendfile, splice, io_uring |
+| REQ-ALERT-1/2 규칙 파일, 잘못된 파일이면 시작 중단 | 검증됨 | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; 파일이 없으면 "risk alerts are disabled"; 기본 경로 검증: 규칙을 `/etc/agent-trace/rules.toml`에 설치하고 `--rules` 없이 데몬 시작 → `9 rule(s) loaded from /etc/agent-trace/rules.toml`(최종 재현) |
+| REQ-ALERT-3 저장 전에 평가, 이벤트와 함께 저장 | 검증됨 | 실제 `run` 세션: 경고가 저장·표시되고 재시작 뒤에도 다시 보임; 규칙 두 개가 걸리는 경우는 단위 테스트 |
+| REQ-ALERT-4 기본 규칙 | 파일 규칙은 `.env`로 검증됨; 나머지는 단위 테스트 | `RulesDefault.PackagedRulesParse`; `docker.sock` 규칙은 읽히지만 걸릴 수 없음(unix_connect 미수집) |
+| REQ-ALERT-5 데스크톱 알림 | 호출 경로는 검증됨; WSL에서는 팝업이 뜨지 않음 | `run`은 자기 세션의 critical 경고마다 `notify-send`를 한 번 호출하고, `monitor`는 run 세션을 다시 알리지 않음(가짜 알림 프로그램: run 1회, monitor 0회); 알림 서비스가 없으면 경고 한 줄을 출력하고 계속함(DEV_LOG 2026-12-10). WSLg에는 `org.freedesktop.Notifications` 서비스가 없어 팝업이 뜨지 않음 — Linux 데스크톱에서 확인 필요. 알림의 대시보드 링크는 포트 8730을 가정 |
+| REQ-DASH-1/2/3 목록, 타임라인, 필터 | 도메인 필터를 빼고 검증됨 | 브라우저: Type 필터(File change), Path 필터(`/tmp/agent-trace-demo-failed/**`), Process 필터 있음, 다크/라이트 테마 전환(**Dark theme** / **Light theme** 버튼). 경로 필터의 빈 상태와 **Clear** 초기화는 별도 세션에서 확인(DEV_LOG). 도메인 필터는 미구현(네트워크 이벤트 없음, REQ-NET) |
+| REQ-DASH-4 Open Files 화면 | RUN의 일반적인 열기·닫기 흐름은 검증됨 | 브라우저, 진행 중인 RUN 세션: 파일을 열면 나타나고 fd를 닫으면 사라짐; 남은 범위는 REQ-FILE-4와 같음 |
+| REQ-DASH-5 심각도 강조, 손실 표시 | 경고 강조는 검증됨(critical, warn) | 손실 표시는 단위 테스트와 가짜 데이터로 본 화면만 |
+| REQ-NET-1..4 네트워크 | 미구현 | |
+| REQ-WATCH, REQ-CLI `watch`, `daemon start/stop` | 미구현 | 데몬은 `sudo build/daemon/agent-traced`로 직접 시작 |
+| REQ-STORE-2 보존 기간 | 검증됨(`retention_days`만) | `/etc/agent-trace/config.toml`(또는 `--config <path>`)의 `retention_days`: 기본 30, 0이면 모두 보존; 그보다 먼저 끝난 세션을 이벤트·경고와 함께 시작 시와 24시간마다 삭제; 진행 중 세션은 지우지 않음; 잘못된 값이면 `file:line`과 함께 시작 중단(DEC-046). 단위 테스트 `RetentionDeletesOnlySessionsEndedBeforeTheCutoff`, `StoreRetention.ConfigValues`. 실제 데몬 `3c56b72`, 별도 테스트 DB `retention-test.db`, `retention_days = 1`: 실제 세션 두 개 중 하나를 테스트 DB에서 이틀 전으로 옮김; 재시작 시 `retention: deleted 1 session(s) …`; 오래된 세션과 그 이벤트는 API 404, 최근 세션은 이벤트 13개와 함께 유지; 브라우저 목록에도 최근 세션만. 24시간 반복은 기다려 확인하지 않음. 다른 설정 키(마스킹 패턴, enable 플래그)는 미구현이며 무시됨 |
+| REQ-DEMO-1 정적 데모 | 별도 세션에서 배포됨 | https://and-aaaa.github.io/agent-trace-demo/ (예시 데이터, `ec9ef7c` + 데모 패치로 빌드; 그곳에서 로그인하지 않은 브라우저로 확인, `agent-trace-deliverables/HANDOFF-demo.md` 참고); 이 저장소의 기록에서는 다시 확인하지 않음 |
+| REQ-DEMO-2 `main`에서 CI가 데모를 Pages에 게시 | 미구현 | 데모는 CI가 아니라 수동으로 게시함 |
+| REQ-BUILD-2 릴리스 태그로 실행 파일 게시 | 미구현 | 릴리스 없음 |
+| REQ-BUILD-3 빌드·실행에 AI 에이전트/서비스 의존성 없음 | 검토로 검증됨 | `src/monitor/Cargo.lock`(crate 417개): AI 서비스 crate 없음; 추적 중인 소스·빌드 파일에 AI 서비스 주소 없음; 데몬 빌드는 README의 apt 패키지와 libbpf/bpftool 서브모듈만 사용(DEV_LOG 2026-12-10). (커밋 trailer에 코드를 쓴 어시스턴트 이름이 있지만 의존성은 아님) |
+| NFR-PRIV-1 DB 파일 모드 0600, 소유자 root | 검증됨(테스트에 쓴 파일 기준) | `/var/lib/agent-trace`에 `sudo stat`: 폴더 `drwx------ root root`; 사용 중인 테스트 DB(`retention-test.db`와 `-wal`, `-shm`)와 그 폴더의 다른 테스트 DB 모두 `600 root:root` |
+| NFR-PRIV-2 대시보드는 로컬에서만 | 검증됨 | `127.0.0.1:8730`에서만 수신(WSL 주소로는 연결 불가); Host `127.0.0.1:8730`/`localhost:8730` → 200; `evil.example:8730`, `127.0.0.1:9999`, `localhost.evil.example:8730` → 403 |
+| NFR-PRIV-3 외부로 나가는 통신 없음 | 미검증 | 네트워크 수집(REQ-NET)이 필요하나 미구현 |
+| NFR-PRIV-4/5 기본 마스킹, argv와 `command_line`을 같은 규칙으로 마스킹 | 검증됨(기본값 켜짐) | `run -- /bin/true --token=… --password …` → `command_line`과 argv 모두 `--token=***`, `--password '***'`, API에 원래 값 0회. `config.toml`로 마스킹을 끄거나 패턴을 바꾸는 기능은 미구현 |
+| NFR-PERF-3 `run` 시작 지연 ≤ 200 ms | 검증됨(상한값) | `run -- /bin/true` 20회: 전체 실행 시간 중앙값 116 ms, 최대 149 ms(세션 종료와 요약 포함) |
+| NFR-MEM-1 데몬 메모리 | 미검증 | 유휴 상태만: 데몬 RSS 45 MB; 링 버퍼 설정 16 MB. BPF 맵 합계는 얻지 못했고(`bpftool -j` 합계 명령 실패) 부하 시험도 하지 않음 |
+| NFR-PERF-1/2/4, NFR-LOSS-1/2, NFR-STOR-1 | 미검증 | 벤치마크·부하 시험이 필요하나 실행하지 않음 |
+| NFR 측정 | 측정하지 않음 | |
+| CI(`.github/workflows/ci.yml`) | 작성만 함, 실행한 적 없음 | 원격 push 없음 |
+| `make lint-daemon` | 도구는 설치됨; lint는 실패 | clang-tidy-19 19.1.1을 2026-12-10에 설치. `make lint-daemon`: exit 2, 지적 47건, 대부분 이전 단계 코드(`service.cpp`의 designated initializer, `main.cpp`의 헤더와 복잡도); 마감 전에 고치지 않음(DEC-041) |
 
-Where to continue (suggested order): REQ-NET, WATCH, then a desktop check of
-notifications. Open decisions waiting for the PRD author or
-the user are marked "결정 대기" in `DECISION.md`.
+다음에 이어서 할 일(권장 순서): REQ-NET, WATCH, 그다음 Linux 데스크톱에서 알림 확인. PRD 작성자나 사용자의 결정을 기다리는 항목은 `DECISION.md`에 "결정 대기"로 표시했다.
 
-Git: the branch `feature/001-daemon-build-skeleton` is the submission. The local
-branch `verified/file-alerts` marks the state verified on 2026-12-10 (file
-events and alerts, privileged tests 5/5 in the submission checkout). The
-local branch `verified/stage1-run` marks the earlier verified RUN-only state.
+Git: `feature/001-daemon-build-skeleton` 브랜치가 제출본이다. 로컬 브랜치 `verified/*`는 검증을 마친 시점마다 남긴 표시다. 예: `verified/file-alerts`는 2026-12-10 파일 이벤트와 경고를 검증한 상태(당시 제출 사본에서 특권 테스트 5/5), `verified/stage1-run`은 그 전의 RUN 전용 검증 상태, `verified/submission-*`는 제출 후보 커밋.
 
-## Repository layout
+## 저장소 구성
 
-All source code is under `src/` (DEC-021):
+모든 소스 코드는 `src/` 아래에 있다(DEC-021):
 
-| Path | Contents |
+| 경로 | 내용 |
 |---|---|
-| `src/daemon/` | `agent-traced` (C++23, eBPF): `src/` program and BPF code, `lib/` libraries (rules, session, store), `tests/`, `external/` submodules libbpf v1.8.0 and bpftool v7.8.1 |
-| `src/monitor/` | Rust workspace: `cli` (`agent-trace`), `server` (local HTTP API, alert evidence), `dashboard` (Dioxus web), `daemon-client`, `api-types` |
-| `src/proto/` | CON-daemon-api contract `agenttrace/v1/daemon.proto` and vendored `google/rpc` protos |
-| `src/packaging/` | default rule file `rules.toml` (REQ-ALERT-4) |
-| `build/` | build outputs (not tracked) |
-| `docs/` | `DEV_LOG.md`, `PROTO_RECONSTRUCTION.md`, superseded `DECISIONS.md` |
+| `src/daemon/` | `agent-traced`(C++23, eBPF): `src/` 프로그램과 BPF 코드, `lib/` 라이브러리(rules, session, store), `tests/`, `external/` 서브모듈 libbpf v1.8.0과 bpftool v7.8.1 |
+| `src/monitor/` | Rust workspace: `cli`(`agent-trace`), `server`(로컬 HTTP API, 경고 근거 계산), `dashboard`(Dioxus 웹), `daemon-client`, `api-types` |
+| `src/proto/` | CON-daemon-api 계약 `agenttrace/v1/daemon.proto`와 함께 넣은 `google/rpc` proto |
+| `src/packaging/` | 기본 규칙 파일 `rules.toml`(REQ-ALERT-4) |
+| `build/` | 빌드 결과물(추적하지 않음) |
+| `docs/` | `DEV_LOG.md`, `PROTO_RECONSTRUCTION.md`, 이전 기록 `DECISIONS.md` |
 
-## Development environment
+## 개발 환경
 
-Supported platform: Ubuntu 24.04 x86_64 with a kernel ≥ 5.15 that exposes BTF
-(`/sys/kernel/btf/vmlinux`). Checked on WSL 2 (Ubuntu 24.04.5, kernel
-6.18.58.1-microsoft-standard-WSL2).
+지원 환경: BTF(`/sys/kernel/btf/vmlinux`)를 제공하는 커널 5.15 이상의 Ubuntu 24.04 x86_64. WSL 2(Ubuntu 24.04.5, 커널 6.18.58.1-microsoft-standard-WSL2)에서 확인했다.
 
-Install the packages (needs sudo):
+패키지 설치(sudo 필요):
 
 ```sh
 sudo apt-get update
@@ -232,19 +210,13 @@ sudo apt-get install -y make g++ clang llvm clang-format clang-tidy clang-tidy-1
   libprotobuf-dev protobuf-compiler libsqlite3-dev libtomlplusplus-dev libgtest-dev
 ```
 
-`clang-tidy-19` is listed because clang-tidy 18 cannot parse libstdc++'s
-`<expected>` (DEC-006). Installed on the development machine on 2026-12-10
-(19.1.1). Installing it and passing lint are separate: `make lint-daemon`
-runs but fails (see below).
+`clang-tidy-19`가 목록에 있는 이유는 clang-tidy 18이 libstdc++의 `<expected>`를 해석하지 못하기 때문이다(DEC-006). 개발 PC에는 2026-12-10에 설치했다(19.1.1). 설치와 lint 통과는 별개다: `make lint-daemon`은 실행되지만 실패한다(아래 참고).
 
-Monitor toolchain (DEC-019), installed per user without sudo: Rust 1.100.1 via
-rustup with the `wasm32-unknown-unknown` target, and `dx` 0.7.11 (crate
-`dioxus-cli` 0.7.11, listed by `cargo install --list`). On its first release build `dx`
-downloads `wasm-opt` from GitHub into its own cache.
+모니터 빌드 도구(DEC-019), sudo 없이 사용자별로 설치: rustup으로 설치한 Rust 1.100.1과 `wasm32-unknown-unknown` target, `dx` 0.7.11(crate `dioxus-cli` 0.7.11, `cargo install --list`로 확인). `dx`는 첫 release 빌드 때 `wasm-opt`를 GitHub에서 받아 자체 캐시에 둔다.
 
-Versions checked on the development machine:
+개발 PC에서 확인한 버전:
 
-| Tool / library | Version |
+| 도구 / 라이브러리 | 버전 |
 |---|---|
 | GNU Make | 4.3 |
 | g++ | 13.3.0 |
@@ -255,59 +227,39 @@ Versions checked on the development machine:
 | SQLite | 3.45.1 |
 | GoogleTest | 1.14.0 |
 | toml++ | 3.4.0 |
-| libbpf / bpftool (submodules) | v1.8.0 / v7.8.1 |
+| libbpf / bpftool(서브모듈) | v1.8.0 / v7.8.1 |
 
-## Build and test reference
+## 빌드와 테스트 명령
 
-Run as a normal user in the repository. Results below: the final submission
-ZIP unpacked into a new folder and built per this README (no `.git`, so no
-`make clean` needed), DEV_LOG 2026-12-10 last entry:
+저장소 폴더에서 일반 사용자로 실행한다. 아래 결과는 최종 제출 ZIP을 새 폴더에 풀고 이 README대로 빌드한 것이다(`.git`이 없어 `make clean`은 불필요; DEV_LOG 2026-12-10 마지막 항목):
 
 ```sh
-make clean            # exit 0 (in a git checkout)
-make                  # exit 0: build/daemon/agent-traced, build/monitor/agent-trace (dashboard embedded)
-make test             # exit 0: daemon 64 unit tests, monitor 26 Rust tests
-make build-tests      # exit 0, also builds the privileged tests
+make clean            # exit 0 (git 체크아웃에서)
+make                  # exit 0: build/daemon/agent-traced, build/monitor/agent-trace (대시보드 포함)
+make test             # exit 0: 데몬 단위 테스트 64개, 모니터 Rust 테스트 26개
+make build-tests      # exit 0, 특권 테스트도 빌드
 make lint-monitor     # exit 0 (clippy -D warnings)
 make -C src/monitor fmt-check   # exit 0
 make -C src/daemon fmt-check    # exit 0
-make lint-daemon      # clang-tidy-19 installed; exit 2, 47 findings (not fixed, DEC-041)
+make lint-daemon      # clang-tidy-19 설치됨; exit 2, 지적 47건 (고치지 않음, DEC-041)
 ```
 
-With sudo (after `make build-tests`):
+sudo로(`make build-tests` 뒤에):
 
 ```sh
-sudo make test-privileged   # [  PASSED  ] 9 tests (exec count, RUN process tree, file open/read/missing with alerts, 10×4096 read totals, file changes, same relative delete in two folders, failed opens in two folders, Open Files, mapped file after close(fd))
+sudo make test-privileged   # [  PASSED  ] 9 tests (exec 횟수, RUN 프로세스 트리, 경고가 붙는 파일 open/read/없는 파일, 10×4096 읽기 합계, 파일 변경, 두 폴더의 같은 상대 경로 삭제, 두 폴더의 실패한 열기, Open Files, close(fd) 뒤 매핑만 남은 파일)
 ```
 
-`sudo make test-privileged` stops with "run 'make build-tests' first" if its
-binary is older than the sources, so sudo never creates root-owned files under
-`build/`.
+`sudo make test-privileged`는 테스트 바이너리가 소스보다 오래됐으면 "run 'make build-tests' first"를 출력하고 멈춘다. 그래서 sudo가 `build/` 아래에 root 소유 파일을 만들지 않는다.
 
-Daemon options: `--socket <path>` (default
-`/run/agent-trace/agent-trace.sock`), `--db <path>` (default
-`/var/lib/agent-trace/agent-trace.db`), `--rules <path>` (default
-`/etc/agent-trace/rules.toml`), `--config <path>` (default
-`/etc/agent-trace/config.toml`; only `retention_days` is read, e.g.
-`retention_days = 30`; a missing file means 30 days). To install the default
-rules at the PRD path (verified in the final reproduction):
+데몬 옵션: `--socket <path>`(기본 `/run/agent-trace/agent-trace.sock`), `--db <path>`(기본 `/var/lib/agent-trace/agent-trace.db`), `--rules <path>`(기본 `/etc/agent-trace/rules.toml`), `--config <path>`(기본 `/etc/agent-trace/config.toml`; `retention_days`만 읽음, 예: `retention_days = 30`; 파일이 없으면 30일). 기본 규칙을 PRD 경로에 설치하려면(최종 재현에서 확인):
 
 ```sh
 sudo install -D -m 0644 src/packaging/rules.toml /etc/agent-trace/rules.toml
 ```
 
-A database created by an older build (schema 1) is migrated to schema 2 on
-first open; an older daemon then refuses that database. Use `--db` with a new
-path to keep an older database untouched.
+이전 빌드가 만든 DB(스키마 1)는 처음 열 때 스키마 2로 바뀐다. 그 뒤에는 이전 데몬이 그 DB를 거부한다. 이전 DB를 그대로 두려면 `--db`로 새 경로를 준다.
 
-## Not recorded by this build
+## 이 빌드가 기록하지 않는 것
 
-Network activity; data moved by memory mapping, `sendfile`, `splice`, or `io_uring` (REQ-FILE-5). Reads by
-a child process through an inherited file descriptor count toward the handle
-of the process that opened it (DEC-039). File change paths are the syscall
-arguments made absolute with the working directory read by the probe at the
-call. When that directory cannot be read, or the path is relative to another
-directory fd, the path is kept relative and the dashboard marks it
-"relative path only; base directory unknown" instead of guessing a base
-(DEC-043). Failed opens (including failed creates) still resolve a relative
-path with `/proc/<pid>/cwd` read later.
+네트워크 활동; 메모리 매핑, `sendfile`, `splice`, `io_uring`으로 옮긴 데이터(REQ-FILE-5). 자식 프로세스가 상속받은 파일 디스크립터로 읽은 것은 그 파일을 연 프로세스의 합계에 들어간다(DEC-039). 파일 변경과 실패한 열기(실패한 생성 포함)의 경로는 시스템 호출 인자를, 호출 시점에 프로브가 읽은 작업 폴더로 절대 경로로 만든 것이다. 그 폴더를 읽지 못했거나 경로가 다른 디렉터리 fd 기준이면 기준 폴더를 추정하지 않고 상대 경로로 두며, 대시보드에 "relative path only; base directory unknown"으로 표시한다(DEC-043).

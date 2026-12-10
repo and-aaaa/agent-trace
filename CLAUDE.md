@@ -1,6 +1,6 @@
 # CLAUDE.md — agent-trace 과제 작업·기록 규칙
 
-이 파일은 이 과제(PRD 기반 프로토타입 구현)의 작업 규칙이다. PRD가 말하는 원본 harness(root/daemon/monitor CLAUDE.md)는 제공되지 않았다(DECISION.md DEC-002).
+이 파일은 이 과제(PRD 기반 프로토타입 구현)의 작업 규칙이다. PRD가 말하는 원본 작업 지침 묶음(harness: root/daemon/monitor CLAUDE.md)은 제공되지 않았다(DECISION.md DEC-002).
 
 ## 역할과 일정
 - 구현은 Claude, 제품 요구사항 해석과 PRD 빈칸의 최종 결정은 사용자가 한다.
@@ -11,8 +11,8 @@
 ## 원문과 기록
 - `PRD.md`: 제공된 PDF(agent-trace-PRD-en-comprehensive.pdf)의 변환본. **수정하지 않는다.** 보완·해석은 넣지 않는다. 판단이 갈리면 PDF가 기준.
 - `DECISION.md`(루트, 기준 파일): PRD의 누락·모호함·충돌·예외 처리, 기술 제약으로 달라진 요구사항, Claude가 가정해 정한 기능·구현 방식을 기록한다.
-  - 필드: Decision ID(DEC-NNN), Related Requirement, Issue, Options, Decision, Reason, Impact, Decided by, Status, Verification.
-  - `Decided by`: 사용자 / Claude 가정 / 미결정. `Status`: PRD 작성자 사후 검토 전에는 `확인 대기`, 사용자 결정 전에는 `결정 대기`. 구현 검증 결과는 `Verification`에 따로 적는다.
+  - 필드: 결정 ID(DEC-NNN), 관련 요구사항(PRD 근거), 문제, 선택지, 결정, 이유, 영향, 결정 주체, 상태, 검증. (괄호 없이 적힌 영어 필드 이름 Related Requirement, Issue, Options, Decision, Reason, Impact, Decided by, Status, Verification과 같은 뜻)
+  - 결정 주체(`Decided by`): 사용자 / Claude 가정 / 미결정. 상태(`Status`): PRD 작성자 사후 검토 전에는 `확인 대기`, 사용자 결정 전에는 `결정 대기`. 구현 검증 결과는 검증(`Verification`) 칸에 따로 적는다.
   - 기존 D-/P-/C- 번호는 대응표로만 추적한다. `docs/DECISIONS.md`는 이력 보존용이며 더 수정하지 않는다.
 - `docs/DEV_LOG.md`: 목표, 변경 파일, 선택 이유, 실행 명령과 결과(종료 코드), 미실행 테스트와 이유, 다음 완료 기준. 일반적인 빌드 오류 수정과 테스트 출력은 여기에 적는다.
 - `docs/PROTO_RECONSTRUCTION.md`: proto 재구성 결정 항목(C-n) 상세.
@@ -37,7 +37,7 @@
 - 외부 서비스로 사용자 정보를 보내지 않는다.
 
 ## 계약과 범위
-- `src/proto/`는 PDF에서 재구성한다(DEC-003). PDF에 없는 번호·타입은 DEC-004 결정 후 확정한다. 확정 후 v1은 additive 변경만.
+- `src/proto/`는 PDF에서 재구성한다(DEC-003). PDF에 없는 번호·타입은 DEC-004 결정 후 확정한다. 확정 후 v1은 필드 추가(additive) 변경만 한다.
 - 기능별 Scope Lock(PRD의 FEAT 스펙)을 따른다. 범위 밖 파일이 필요하면 먼저 알린다. 과제 제출 문서는 예외(DEC-015).
 - 소스 위치: `src/daemon/`, `src/monitor/`, `src/proto/`(DEC-021). 빌드 산출물은 루트 `build/`.
 - PID는 agent-traced가 실행되는 PID namespace 기준이다(DEC-005).

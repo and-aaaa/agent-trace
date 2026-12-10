@@ -19,6 +19,10 @@ h1 { font-size: 18px; margin: 8px 0; word-break: break-all; }
 button, select, input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; }
 button { cursor: pointer; }
 button.stop { border-color: var(--bad); color: var(--bad); }
+.confirm-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.confirm { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 16px 20px; max-width: 420px; }
+.confirm h2 { margin: 0 0 8px; font-size: 1.05em; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }

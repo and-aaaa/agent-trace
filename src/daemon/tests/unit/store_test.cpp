@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "store/glob.h"
+#include "store/retention.h"
 #include "test_support.h"
 
 namespace agenttrace {
@@ -229,6 +230,61 @@ TEST_F(StoreTest, InterruptActiveAndReopen) {
 
 // REQ-ALERT-3: alerts are stored linked to their event and come back with it;
 // the file body and its path survive the round trip.
+// REQ-STORE-2: only sessions that ended before the cutoff go, with their
+// events and alerts; recent and active sessions stay.
+TEST_F(StoreTest, RetentionDeletesOnlySessionsEndedBeforeTheCutoff) {
+  const auto ended = [](const std::string& id, v1::SessionStatus status, std::int64_t at) {
+    v1::Session s = session_row(id, 1000, at - 10);
+    s.set_status(status);
+    s.set_ended_at_unix_ns(at);
+    return s;
+  };
+  const std::string old_ended = "01890000-0000-7000-8000-0000000000a1";
+  const std::string old_stopped = "01890000-0000-7000-8000-0000000000a2";
+  const std::string recent = "01890000-0000-7000-8000-0000000000a3";
+  std::vector<WriteItem> items;
+  items.emplace_back(ended(old_ended, v1::SESSION_STATUS_ENDED, 100));
+  items.emplace_back(ended(old_stopped, v1::SESSION_STATUS_STOPPED, 200));
+  items.emplace_back(ended(recent, v1::SESSION_STATUS_ENDED, 9000));
+  for (const std::string& id : {old_ended, recent}) {
+    v1::Event e = make_event(1);
+    e.set_session_id(id);
+    v1::Alert* alert = e.add_alerts();
+    alert->set_rule_id("secret-dotenv");
+    alert->set_severity(v1::SEVERITY_CRITICAL);
+    alert->set_session_id(id);
+    alert->set_event_seq(1);
+    items.emplace_back(e);
+  }
+  ASSERT_TRUE(store_->commit(items).has_value());
+
+  auto deleted = store_->delete_ended_before(5000);
+  ASSERT_TRUE(deleted.has_value()) << deleted.error().to_string();
+  EXPECT_EQ(*deleted, 2);
+  EXPECT_FALSE(store_->get_session(old_ended)->has_value());
+  EXPECT_FALSE(store_->get_session(old_stopped)->has_value());
+  ASSERT_TRUE(store_->get_session(recent)->has_value());
+  EXPECT_TRUE(store_->get_session(kSession)->has_value());  // active (never ended)
+  EXPECT_TRUE(store_->list_events(old_ended, {}, 0, 0)->events.empty());
+  const auto kept = store_->list_events(recent, {}, 0, 0);
+  ASSERT_EQ(kept->events.size(), 1U);
+  EXPECT_EQ(kept->events[0].alerts_size(), 1);
+  EXPECT_EQ(read_all({}, 0).size(), kEvents);
+  EXPECT_EQ(*store_->delete_ended_before(5000), 0);
+}
+
+TEST(StoreRetention, ConfigValues) {
+  EXPECT_EQ(*store::parse_retention_days("", "c.toml"), 30);
+  EXPECT_EQ(*store::parse_retention_days("retention_days = 1\n", "c.toml"), 1);
+  EXPECT_EQ(*store::parse_retention_days("retention_days = 0\nother = 'x'\n", "c.toml"), 0);
+  const auto negative = store::parse_retention_days("\nretention_days = -1\n", "c.toml");
+  ASSERT_FALSE(negative.has_value());
+  EXPECT_NE(negative.error().to_string().find("c.toml:2"), std::string::npos);
+  EXPECT_FALSE(store::parse_retention_days("retention_days = '7'\n", "c.toml").has_value());
+  EXPECT_FALSE(store::parse_retention_days("retention_days = [", "c.toml").has_value());
+  EXPECT_EQ(store::retention_cutoff(3 * 86'400'000'000'000LL, 1), 2 * 86'400'000'000'000LL);
+}
+
 TEST_F(StoreTest, AlertsRoundTripWithTheirEvent) {
   v1::Event e;
   e.set_session_id(kSession);

@@ -278,6 +278,29 @@ Expected<int> Store::interrupt_active(std::int64_t now_unix_ns) {
   return sqlite3_changes(impl_->db);
 }
 
+Expected<int> Store::delete_ended_before(std::int64_t cutoff_unix_ns) {
+  const std::scoped_lock lock(impl_->mutex);
+  const std::string old =
+      "SELECT id FROM sessions WHERE status != " + std::to_string(v1::SESSION_STATUS_ACTIVE) +
+      " AND ended_at > 0 AND ended_at < " + std::to_string(cutoff_unix_ns);
+  if (auto begun = exec("BEGIN IMMEDIATE;"); !begun) {
+    return Unexpected(begun.error());
+  }
+  const std::string sql = "DELETE FROM events WHERE session_id IN (" + old +
+                          "); DELETE FROM alerts WHERE session_id IN (" + old +
+                          "); DELETE FROM sessions WHERE id IN (" + old + ");";
+  auto deleted = exec(sql.c_str());
+  if (!deleted) {
+    static_cast<void>(exec("ROLLBACK;"));
+    return Unexpected(deleted.error());
+  }
+  const int sessions = sqlite3_changes(impl_->db);
+  if (auto committed = exec("COMMIT;"); !committed) {
+    return Unexpected(committed.error());
+  }
+  return sessions;
+}
+
 Expected<void> Store::commit(std::span<const WriteItem> items) {
   const std::scoped_lock lock(impl_->mutex);
   Statement insert_event;

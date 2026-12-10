@@ -30,6 +30,7 @@
 #include "rules/rules.h"
 #include "session/procfs.h"
 #include "session/registry.h"
+#include "store/retention.h"
 #include "store/store.h"
 #include "store/writer.h"
 
@@ -43,14 +44,17 @@ constexpr int kExitAlreadyRunning = 3;
 constexpr std::string_view kDefaultSocket = "/run/agent-trace/agent-trace.sock";
 constexpr std::string_view kDefaultDatabase = "/var/lib/agent-trace/agent-trace.db";
 constexpr std::string_view kDefaultRules = "/etc/agent-trace/rules.toml";
+constexpr std::string_view kDefaultConfig = "/etc/agent-trace/config.toml";
 constexpr std::string_view kUsage =
-    "usage: agent-traced [--version] [--socket <path>] [--db <path>] [--rules <path>]";
+    "usage: agent-traced [--version] [--socket <path>] [--db <path>] [--rules <path>] "
+    "[--config <path>]";
 
 struct Options {
   bool version = false;
   std::string socket_path{kDefaultSocket};
   std::string db_path{kDefaultDatabase};
   std::string rules_path{kDefaultRules};
+  std::string config_path{kDefaultConfig};
 };
 
 std::optional<Options> parse_options(std::span<char*> args) {
@@ -59,6 +63,8 @@ std::optional<Options> parse_options(std::span<char*> args) {
     const std::string_view arg(args[i]);
     if (arg == "--version" && args.size() == 2) {
       options.version = true;
+    } else if (arg == "--config" && i + 1 < args.size()) {
+      options.config_path = args[++i];
     } else if ((arg == "--socket" || arg == "--db" || arg == "--rules") && i + 1 < args.size()) {
       (arg == "--socket" ? options.socket_path
                          : (arg == "--db" ? options.db_path : options.rules_path)) = args[++i];
@@ -152,6 +158,17 @@ int run_daemon(const Options& options) {
     }
   }
 
+  // Retention (REQ-STORE-2, DECISION.md DEC-046): an invalid config stops the
+  // start; a missing file means the default.
+  const auto retention_days = agenttrace::store::load_retention_days(options.config_path);
+  if (!retention_days) {
+    agenttrace::log_error("invalid config: " + retention_days.error().to_string());
+    return kExitFailure;
+  }
+  agenttrace::log_info(*retention_days == 0
+                           ? "retention: keep all sessions"
+                           : "retention: " + std::to_string(*retention_days) + " day(s)");
+
   agenttrace::probes::set_libbpf_logging(false);
   auto probe = agenttrace::probes::ProcessProbe::load_and_attach();
   if (!probe) {
@@ -179,6 +196,22 @@ int run_daemon(const Options& options) {
                          " session(s) left active by a previous run marked interrupted");
   }
 
+  const auto apply_retention = [&] {
+    if (*retention_days == 0) {
+      return;
+    }
+    const auto deleted = (*store)->delete_ended_before(
+        agenttrace::store::retention_cutoff(clock_ns(CLOCK_REALTIME), *retention_days));
+    if (!deleted) {
+      agenttrace::log_error("retention: " + deleted.error().to_string());
+    } else {
+      agenttrace::log_info("retention: deleted " + std::to_string(*deleted) +
+                           " session(s) ended more than " + std::to_string(*retention_days) +
+                           " day(s) ago");
+    }
+  };
+  apply_retention();
+
   agenttrace::store::Writer writer(**store);
   agenttrace::session::SystemProcFs procfs;
   agenttrace::session::Clock clock{
@@ -204,7 +237,9 @@ int run_daemon(const Options& options) {
         .fd_close = [&](const at_fd_close& r) { registry.on_fd_close(r); },
     };
     constexpr std::chrono::seconds kLossInterval(2);
-    constexpr std::chrono::seconds kIoInterval(1);  // REQ-FILE-2: at least every 2 s
+    constexpr std::chrono::seconds kIoInterval(1);        // REQ-FILE-2: at least every 2 s
+    constexpr std::chrono::hours kRetentionInterval(24);  // REQ-STORE-2: once a day
+    auto next_retention = std::chrono::steady_clock::now() + kRetentionInterval;
     auto next_loss_check = std::chrono::steady_clock::now() + kLossInterval;
     auto next_io_report = std::chrono::steady_clock::now() + kIoInterval;
     while (!stop_polling) {
@@ -214,6 +249,10 @@ int run_daemon(const Options& options) {
       if (std::chrono::steady_clock::now() >= next_loss_check) {
         registry.check_losses();
         next_loss_check += kLossInterval;
+      }
+      if (std::chrono::steady_clock::now() >= next_retention) {
+        apply_retention();
+        next_retention += kRetentionInterval;
       }
       if (std::chrono::steady_clock::now() >= next_io_report) {
         registry.report_io();

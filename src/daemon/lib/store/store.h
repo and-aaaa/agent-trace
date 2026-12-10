@@ -53,6 +53,11 @@ class Store {
   // incomplete, ended at now. Returns how many were changed (REQ-SESS-8).
   [[nodiscard]] Expected<int> interrupt_active(std::int64_t now_unix_ns);
 
+  // Retention (REQ-STORE-2): deletes sessions that ended before cutoff (any
+  // status but ACTIVE), with their events and alerts, in one transaction.
+  // Returns how many sessions were deleted.
+  [[nodiscard]] Expected<int> delete_ended_before(std::int64_t cutoff_unix_ns);
+
   // Applies the writes in order in one transaction.
   [[nodiscard]] Expected<void> commit(std::span<const WriteItem> items);
 

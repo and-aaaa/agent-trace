@@ -72,16 +72,16 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-027 | `--socket` 변경 시 PID 파일 위치, `--db` 옵션 | Claude 가정 | 확인 대기 | 검증됨(일부) |
 | DEC-028 | `run` 핸드셰이크의 GetDaemonStatus(C-3) | 사용자 | 확인 대기 | 검증됨(단위) |
 | DEC-029 | 파일 이벤트 body 필드(C-6 파일 부분) | 사용자 | 확인 대기 | 검증 대기 |
-| DEC-030 | 규칙 TOML 키 이름, `access` 의미, 경고 표시 문구 | 사용자 | 확인 대기 | 검증 대기 |
-| DEC-031 | 규칙 파일이 없을 때의 동작, 기본 규칙 파일 위치 | 사용자(동작) / Claude 가정(위치) | 확인 대기 | 검증 대기 |
+| DEC-030 | 규칙 TOML 키 이름, `access` 의미, 경고 표시 문구 | 사용자 | 확인 대기 | 실제 데몬·브라우저 확인 |
+| DEC-031 | 규칙 파일이 없을 때의 동작, 기본 규칙 파일 위치 | 사용자(동작) / Claude 가정(위치) | 확인 대기 | 시작 로그 확인(일반 권한), `/etc` 경로 미검증 |
 | DEC-032 | GitHub 배포(REQ-DEMO-2, REQ-BUILD-2)와 데스크톱 알림(REQ-ALERT-5) 검증 방식 | 사용자 | 확인 대기 | 검증 대기 |
 | DEC-033 | 제출 범위: 1단계 이후 PRD 나머지 요구사항 | 사용자 | 확인 대기 | — |
-| DEC-034 | OpenFile / ListOpenFiles (C-8) | 사용자 | 확인 대기 | 검증 대기 |
+| DEC-034 | OpenFile / ListOpenFiles (C-8) | 사용자 | 확인 대기 | 특권 테스트 통과, 화면 미검증 |
 | DEC-035 | 데스크톱 알림 구현 = `notify-send` 호출 | 사용자 | 확인 대기 | 검증 대기 |
 | DEC-036 | 일정: 13:30 기능 동결 취소, 검증된 제출본 분리 방식 | 사용자(일정) / Claude 가정(브랜치 방식) | 확인 대기 | — |
-| DEC-037 | `file_open` 규칙은 성공한 open에만 적용 | Claude 가정 | 결정 대기 | 단위 테스트 통과, 특권 테스트 작성(미실행) |
-| DEC-038 | 데몬 `--rules <path>` 옵션 | Claude 가정 | 결정 대기 | 빌드 통과 |
-| DEC-039 | 경고 근거 계산과 "opened / read" 판정 위치 | Claude 가정 | 확인 대기 | 단위 테스트 통과, 브라우저 미검증 |
+| DEC-037 | `file_open` 규칙은 성공한 open에만 적용 | Claude 가정 | 결정 대기 | 단위·특권 테스트 통과 |
+| DEC-038 | 데몬 `--rules <path>` 옵션 | Claude 가정 | 결정 대기 | 실제 데몬 시작 확인 |
+| DEC-039 | 경고 근거 계산과 "opened / read" 판정 위치 | Claude 가정 | 확인 대기 | 실제 데몬·브라우저 확인(2026-12-10) |
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
 | DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
 
@@ -504,7 +504,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Impact:** `src/daemon/lib/rules/rules.cpp`, 단위 테스트 `RulesMatch.AccessModes`, 특권 테스트 `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted`.
 - **Decided by:** Claude 가정
 - **Status:** 결정 대기
-- **Verification:** 단위 테스트 통과. 실제 커널 확인은 특권 테스트 실행 대기.
+- **Verification:** 단위 테스트 통과. 특권 테스트(사용자 실행, 2026-12-10)에서 없는 `.env` open이 `-ENOENT`로 기록되고 경고가 없음을 확인.
 
 ### DEC-038. 데몬 `--rules <path>` 옵션
 - **Related Requirement:** REQ-ALERT-1(경로 `/etc/agent-trace/rules.toml`), CON-daemon-api "Daemon process interface".
@@ -514,7 +514,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Impact:** `src/daemon/src/main.cpp`, 사용법 문자열. 공개 데몬 인터페이스에 옵션 하나가 늘어난다.
 - **Decided by:** Claude 가정
 - **Status:** 결정 대기
-- **Verification:** 빌드 통과. 실행 확인 대기.
+- **Verification:** 일반 권한에서 잘못된/없는/기본 규칙 파일 처리 확인. 사용자가 `--rules src/packaging/rules.toml`로 실제 데몬 시작(2026-12-10).
 
 ### DEC-039. 경고 근거와 "Sensitive file opened / read" 판정
 - **Related Requirement:** REQ-ALERT-3, REQ-DASH-5, DEC-030(표시 문구).
@@ -524,7 +524,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Impact / 한계:** 읽기 집계는 커널의 열린 파일(struct file) 단위다. 그래서 fd를 물려받은 자식 프로세스가 읽은 바이트도 그 핸들을 연 프로세스의 경고에 "read"로 잡힌다(읽은 프로세스가 따로 표시되지는 않는다). mmap·sendfile·splice·io_uring 읽기는 집계되지 않으므로(REQ-FILE-5) 그 경우 "opened"로 남는다.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
-- **Verification:** 모니터 단위 테스트(evidence). 실제 데몬·브라우저 확인 대기.
+- **Verification:** 모니터 단위 테스트(evidence). 실제 데몬 RUN 2건(열기만 → "Sensitive file opened", `cat` → "Sensitive file read", 40 B)을 사용자가 브라우저에서 확인, 데몬 재시작 후에도 같은 근거(docs/DEV_LOG.md 2026-12-10).
 
 ### DEC-040. 의뢰인 목적에 대한 사용자 해석 (PRD 원문과 구분)
 - **Related Requirement:** PRD 첫 사용 시나리오(민감 파일 경고에서 시작해 해당 프로그램의 후속 행동을 확인), REQ-ALERT-3, REQ-DASH-2·5.

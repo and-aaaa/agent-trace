@@ -395,3 +395,63 @@ RUN(가짜 민감값만 사용):
 - 작업 사본 `~/agent-trace`: `make clean` exit 0(build/ 제거 확인) → `make` exit 0 → `make test` exit 0(40, 15) → `make build-tests` exit 0. 새 바이너리 시각 17:49~17:51, `find build -user root` 출력 없음.
 - 이전 모니터 종료: 포트 8730 소유 PID 63577이 이 세션에서 시작한 모니터(명령줄 `build/monitor/agent-trace monitor --no-open`, 실행 파일 `(deleted)` = 이동 전 바이너리, 시작 17:17:58)임을 종료 직전 확인하고 그 PID 하나만 종료. 이후 8730 LISTEN 없음.
 - 미실행: 이동 후 빌드의 특권 테스트와 실제 RUN 재확인(사용자 sudo 대기).
+
+## 2026-12-10 — 파일 이벤트·규칙·경고 구현(브랜치 `feature/002-file-alerts`, worktree `~/agent-trace/.wt/alerts`)
+
+목표: 실제 파일 접근 수집 → 저장 전 규칙 평가 → 경고 저장 → 브라우저에서 근거 확인(REQ-FILE-1·2·4·5, REQ-ALERT-1~4, REQ-DASH-4·5). 열기만 한 경우와 실제 읽기 성공을 구분(DEC-030, DEC-039). 검증된 제출본(`feature/001-daemon-build-skeleton`)과 분리(DEC-036).
+
+변경 파일(커밋 `ad88676`):
+- proto: 파일 body 4종, Alert 연결, OpenFile/ListOpenFiles(DEC-029, DEC-034).
+- eBPF `src/daemon/src/bpf/process.bpf.c`: `fentry/do_sys_openat2` → `fentry/security_file_open`(`bpf_d_path`) → `fexit/do_sys_openat2`(결과), `fentry/__fput`(마지막 close), `fexit` vfs_read/vfs_write/vfs_readv/vfs_writev(핸들별 호출 수·요청·실제 바이트·오류). 맵 `pending_opens`, `open_files`.
+- 데몬: `lib/rules/`(TOML, toml++), registry(파일 이벤트, 저장 전 규칙 평가, 1 s 주기 I/O 요약, 세션 종료 시 남은 핸들 정리, 열린 파일 목록), store 스키마 v2(`alerts.description`, 1→2 마이그레이션), ListOpenFiles RPC, `main.cpp`(규칙 로드, `--rules`, DEC-031 로그).
+- 기본 규칙 `src/packaging/rules.toml`(REQ-ALERT-4, 9개).
+- 모니터: 파일 이벤트 표시, `GET /api/sessions/{id}/alerts`(근거·opened/read 판정, `server/src/evidence.rs`), `GET /api/sessions/{id}/open-files`, 대시보드 경고 카드·심각도 강조·ScopeNote·Open Files, `run` 요약의 critical 수.
+
+일반 권한 빌드·테스트(Claude 실행):
+- `make -C src/daemon` exit 0, `make -C src/daemon build-tests` exit 0, `make -C src/daemon test` exit 0 — 58 tests(기존 40 + rules 9, registry 파일 7, store 2).
+- `make -C src/daemon fmt` 후 `fmt-check` exit 0.
+- `make -C src/daemon lint`: 미검증. clang-tidy-19가 없음(exit 2, `No such file`). clang-tidy-18로는 C++23 `std::expected`를 해석하지 못해 기존 파일까지 오류(DEC-041).
+- `make monitor` exit 0, `make test-monitor` exit 0 — 20 tests(기존 15 + evidence 4, api-types 1, format/run 기대값 갱신), `make lint-monitor` exit 0, `make -C src/monitor fmt-check` exit 0.
+- 규칙 파일 시작 동작(일반 권한, 임시 소켓·DB): 잘못된 severity → `invalid rules: …/bad.toml:4: severity must be info, warn, or critical` exit 1. TOML 문법 오류 → `…/syntax.toml:1: Error while parsing table header…` exit 1. 파일 없음 → `warn: rules file … not found; risk alerts are disabled (events are still recorded)` 뒤 계속 진행(이후 root가 아니라 BPF 로드 실패). 기본 규칙 → `info: 9 rule(s) loaded from src/packaging/rules.toml`.
+
+특권 테스트(사용자 실행, 2026-12-10, `~/agent-trace/.wt/alerts`, 빌드 `ad88676`): `sudo make test-privileged` → `[  PASSED  ] 5 tests.`
+- `ExecCountProbeTest.RecordsExactlyOneExecForTrueChild` OK (8 ms)
+- `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted` OK (835 ms) — 실제 커널에서:
+  - 셸이 `exec 3<`로 `.env`를 열기만 함 → FileOpen(result 0, fd 3) + 경고 `read-dotenv`(critical), 닫을 때 최종 요약 read actual 0 B, FileClose.
+  - `cat`이 다른 `.env`를 읽음 → FileOpen + 경고, 최종 요약 read actual = 파일 크기(41 B), errors 0, FileClose.
+  - 없는 `.env` → FileOpen result `-ENOENT`, fd -1, path_best_effort, 경고 없음(DEC-037).
+  - 세션 ENDED, alert_count 2.
+- `FileProbeTest.ReadsAreAggregatedPerHandle` OK (847 ms) — 30 000 B 파일을 4096 B × 10회 read → read calls 10, requested 40 960, actual 30 000(REQ-FILE-2 수용 기준과 같은 값).
+- `FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen` OK (2916 ms) — 열고 있는 동안 ListOpenFiles 결과에 나오고 닫은 뒤 사라짐(REQ-FILE-4, DEC-034).
+- `ProcessProbeTest.RunSessionRecordsTheProcessTree` OK (871 ms) — 파일 이벤트가 섞여도 기존 프로세스 이벤트(마스킹, exit 3) 유지.
+- 의미: 새 eBPF 프로그램이 WSL 커널 6.18에서 verifier를 통과해 부착되고(DEC-001 구분 (b)), 실제 파일 이벤트가 관측되고 저장 전 규칙 평가로 경고가 붙음((c)). 예시 데이터가 아닌 실제 커널 이벤트.
+- 테스트는 registry까지만 확인한다. SQLite 저장·재조회, 모니터 API, 브라우저 표시는 이 테스트에 포함되지 않음.
+
+미검증(다음 단계):
+- 실제 데몬(`--rules src/packaging/rules.toml --db /var/lib/agent-trace/alerts-test.db`)으로 RUN → 브라우저 경고 카드(opened / read 구분, 프로그램·시각·파일·규칙) 확인, 데몬 재시작 후 재조회.
+- 기존 RUN 흐름이 새 빌드에서도 유지되는지(브라우저).
+- 권한 거부(EACCES) open 결과(REQ-FILE-1 수용 기준 일부) — 특권 테스트 없음.
+- `/etc/agent-trace/rules.toml` 기본 경로로의 시작(사용자 요청으로 `/etc`는 이번에 건드리지 않음).
+- 이동 후 검증본(`~/agent-trace`)의 `sudo make test-privileged`.
+- REQ-ALERT-4 docker.sock 규칙(unix_connect 미수집), REQ-ALERT-5 알림(미구현).
+
+## 2026-12-10 — 실제 데몬 → 경고 → 브라우저 근거 확인, 재시작 후 재조회
+
+환경: 사용자가 `~/agent-trace/.wt/alerts`에서 `sudo build/daemon/agent-traced --rules src/packaging/rules.toml --db /var/lib/agent-trace/alerts-test.db` 실행(`/etc`와 기존 DB는 건드리지 않음). Claude는 일반 권한으로 같은 빌드의 모니터(`build/monitor/agent-trace monitor --no-open`, PID 155491, 127.0.0.1:8730)와 RUN 실행.
+- `agent-trace daemon status` → `daemon running: version ad88676, API v1, 0 active session(s), tracing available`, exit 0.
+- 테스트 파일: `/tmp/agent-trace-demo/.env`(가짜 값 `API_KEY=fake-value-for-agent-trace-demo`, 40 B).
+
+RUN ① 열기만: `agent-trace run -- sh -c 'exec 3< .env; sleep 3; exit 0'`
+- 세션 `01a25d7a-1b6b-7aaa-9a03-bc26a13a838a`, exit 0, 요약 `ended: 79 events, 1 alerts (1 critical), loss: none`.
+- `GET /api/sessions/{id}/alerts`: title `Sensitive file opened`, rule `secret-dotenv`(critical), event #6, executable `/usr/bin/sh`, path `/tmp/agent-trace-demo/.env`, access read, fd 3, observed `opened_not_read`, read calls 0 / 0 B, close #77.
+
+RUN ② 읽기: `agent-trace run -- cat .env`
+- 세션 `01a25d7a-2761-727e-b1b1-25784efe7657`, exit 0, 요약 `ended: 74 events, 1 alerts (1 critical), loss: none`.
+- 경고 근거: title `Sensitive file read`, event #43, executable `/usr/bin/cat`, fd 3, observed `read`, read calls 2 / 40 B, close #45.
+- 이벤트 수가 많은 이유: 동적 로더가 공유 라이브러리를 여는 open/close도 실제로 기록됨.
+
+사용자 확인(Chrome): 두 세션의 경고 화면 확인. 같은 테스트 DB로 데몬을 재시작한 뒤에도 ②의 경고와 근거가 그대로 보임(REQ-STORE-1, REQ-ALERT-3 저장·재조회).
+
+검증 결과 정리(실제 이벤트, 예시 데이터 아님): 실제 파일 open → 저장 전 규칙 평가 → 경고 저장 → 브라우저에서 프로그램·시각·파일·열기 모드·관측(열기만/읽기)·규칙 근거 확인 → 재시작 후 재조회. 같은 RUN으로 기존 RUN 흐름(수집·저장·종료 코드·브라우저 조회)도 새 빌드에서 동작.
+
+여전히 미검증: 권한 거부 open(EACCES), `/etc/agent-trace/rules.toml` 기본 경로 시작, 로컬 C++ lint(DEC-041), REQ-ALERT-4 docker.sock, REQ-ALERT-5 알림, 다크 테마에서의 경고 색.

@@ -495,35 +495,32 @@ static __always_inline __u32 read_filename(char *buf, __u32 size, struct filenam
 
 #define AT_CWD_DEPTH 64  // a power of two: indexes are masked for the verifier
 
-struct cwd_scratch {
-  __u64 dentries[AT_CWD_DEPTH];
-};
-
-struct {
-  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-  __uint(max_entries, 1);
-  __type(key, __u32);
-  __type(value, struct cwd_scratch);
-} cwd_scratch SEC(".maps");
-
-// Working-directory walk state for bpf_loop callbacks (each callback is
-// verified once; an open-coded walk exceeds the verifier's budget).
+// Working-directory walk. All walk state lives in this per-CPU map value,
+// not on the stack: values loaded from a map are unknown to the verifier,
+// so each bpf_loop callback is verified once instead of once per distinct
+// stack state (open-coded and stack-state walks were rejected with E2BIG).
 struct cwd_walk {
-  __u64 id;      // pending_changes key
+  __u64 dentries[AT_CWD_DEPTH];
   __u64 dentry;  // current dentry
   __u64 mount;   // current struct mount
   __u32 n;       // dentries collected
   __u32 off;     // bytes written to cwd
   __u32 done;    // 1: reached the root
   __u32 failed;  // 1: incomplete
+  char cwd[AT_PATH_MAX + AT_CWD_NAME_MAX];
 };
 
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct cwd_walk);
+} cwd_walks SEC(".maps");
+
 static long cwd_collect(__u64 index, void *ctx) {
-  struct cwd_walk *w = ctx;
   __u32 zero = 0;
-  struct cwd_scratch *s = bpf_map_lookup_elem(&cwd_scratch, &zero);
-  if (!s) {
-    w->failed = 1;
+  struct cwd_walk *w = bpf_map_lookup_elem(&cwd_walks, &zero);
+  if (!w) {
     return 1;
   }
   struct dentry *d = (struct dentry *)w->dentry;
@@ -546,36 +543,32 @@ static long cwd_collect(__u64 index, void *ctx) {
   }
   __u32 n = w->n;
   if (n >= AT_CWD_DEPTH) {
-    return 1;
+    return 1;  // too deep: done stays 0
   }
-  barrier_var(n);
-  s->dentries[n & (AT_CWD_DEPTH - 1)] = (__u64)d;
+  w->dentries[n & (AT_CWD_DEPTH - 1)] = (__u64)d;
   w->n = n + 1;
   w->dentry = (__u64)parent;
   return 0;
 }
 
 static long cwd_write(__u64 index, void *ctx) {
-  struct cwd_walk *w = ctx;
   __u32 zero = 0;
-  struct cwd_scratch *s = bpf_map_lookup_elem(&cwd_scratch, &zero);
-  struct at_file_change *p = bpf_map_lookup_elem(&pending_changes, &w->id);
-  if (!s || !p || index >= w->n) {
-    w->failed = 1;
+  struct cwd_walk *w = bpf_map_lookup_elem(&cwd_walks, &zero);
+  if (!w) {
     return 1;
   }
-  __u32 idx = w->n - 1 - (__u32)index;  // < n <= AT_CWD_DEPTH
+  __u32 n = w->n;
   __u32 off = w->off;
-  if (off >= AT_PATH_MAX - 1) {
+  if (index >= n || off >= AT_PATH_MAX - 1) {
     w->failed = 1;
     return 1;
   }
-  barrier_var(idx);
-  struct dentry *cur = (struct dentry *)s->dentries[idx & (AT_CWD_DEPTH - 1)];
-  p->cwd[off & (AT_PATH_MAX - 1)] = '/';
-  off++;
+  __u32 idx = (n - 1 - (__u32)index) & (AT_CWD_DEPTH - 1);
+  struct dentry *cur = (struct dentry *)w->dentries[idx];
+  w->cwd[off & (AT_PATH_MAX - 1)] = '/';
+  off = (off + 1) & (AT_PATH_MAX - 1);
   const unsigned char *name = BPF_CORE_READ(cur, d_name.name);
-  long r = bpf_probe_read_kernel_str(&p->cwd[off & (AT_PATH_MAX - 1)], AT_CWD_NAME_MAX, name);
+  long r = bpf_probe_read_kernel_str(&w->cwd[off], AT_CWD_NAME_MAX, name);
   if (r <= 0) {
     w->failed = 1;
     return 1;
@@ -584,34 +577,42 @@ static long cwd_write(__u64 index, void *ctx) {
   return 0;
 }
 
-// Writes the current working directory into p->cwd by walking dentries up
-// to the root, crossing mounts. Called only when a path argument is
+// Writes the current working directory into p->cwd (sets cwd_truncated if
+// it could not be read completely). Called only when a path argument is
 // relative to the working directory.
 static __always_inline void read_cwd(struct at_file_change *p) {
+  __u32 zero = 0;
+  struct cwd_walk *w = bpf_map_lookup_elem(&cwd_walks, &zero);
+  if (!w) {
+    p->cwd_truncated = 1;
+    return;
+  }
   struct task_struct *task = bpf_get_current_task_btf();
   struct vfsmount *vm = BPF_CORE_READ(task, fs, pwd.mnt);
-  struct cwd_walk w = {};
-  w.id = bpf_get_current_pid_tgid();
-  w.dentry = (__u64)BPF_CORE_READ(task, fs, pwd.dentry);
-  w.mount = (__u64)((char *)vm - bpf_core_field_offset(struct mount, mnt));
-  bpf_loop(AT_CWD_DEPTH * 2, cwd_collect, &w, 0);
-  if (!w.done) {
+  w->dentry = (__u64)BPF_CORE_READ(task, fs, pwd.dentry);
+  w->mount = (__u64)((char *)vm - bpf_core_field_offset(struct mount, mnt));
+  w->n = 0;
+  w->off = 0;
+  w->done = 0;
+  w->failed = 0;
+  bpf_loop(AT_CWD_DEPTH * 2, cwd_collect, 0, 0);
+  if (!w->done) {
     p->cwd_truncated = 1;
     return;
   }
-  if (w.n == 0) {
-    p->cwd[0] = '/';
-    p->cwd[1] = 0;
-    p->cwd_len = 1;
-    return;
+  if (w->n == 0) {
+    w->cwd[0] = '/';
+    w->off = 1;
+  } else {
+    bpf_loop(AT_CWD_DEPTH, cwd_write, 0, 0);
   }
-  bpf_loop(w.n, cwd_write, &w, 0);
-  __u32 off = w.off;
-  if (w.failed || off >= AT_PATH_MAX) {
+  __u32 off = w->off;
+  if (w->failed || off == 0 || off >= AT_PATH_MAX) {
     p->cwd_truncated = 1;
     return;
   }
-  p->cwd[off & (AT_PATH_MAX - 1)] = 0;
+  w->cwd[off & (AT_PATH_MAX - 1)] = 0;
+  bpf_probe_read_kernel(p->cwd, AT_PATH_MAX, w->cwd);
   p->cwd_len = off;
 }
 

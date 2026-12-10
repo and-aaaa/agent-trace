@@ -382,6 +382,43 @@ TEST(FileProbeTest, ChangesAreRecordedOnce) {
   }
 }
 
+// The same relative path deleted in two working directories names two
+// different files: each change carries the directory at the call, even
+// though the process has moved on (to "/") before the records are handled.
+TEST(FileProbeTest, SameRelativeDeleteInTwoDirectoriesIsDistinguished) {
+  ASSERT_EQ(geteuid(), 0U) << "run with sudo";
+  const TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  const std::string a = dir.path() + "/project-a";
+  const std::string b = dir.path() + "/project-b";
+  ASSERT_EQ(mkdir(a.c_str(), 0700), 0);
+  ASSERT_EQ(mkdir(b.c_str(), 0700), 0);
+  write_file(a + "/target.txt", "fake a");
+  write_file(b + "/target.txt", "fake b");
+  auto rules = rules::RuleSet::parse("", "empty.toml");
+  ASSERT_TRUE(rules.has_value());
+  const auto body = [a, b] {
+    if (chdir(a.c_str()) != 0 || unlink("target.txt") != 0) {
+      return 1;
+    }
+    if (chdir(b.c_str()) != 0 || unlink("target.txt") != 0) {
+      return 2;
+    }
+    return chdir("/") == 0 ? 0 : 3;
+  };
+  Recording run;
+  ASSERT_NO_FATAL_FAILURE(run_session(body, *rules, run));
+  EXPECT_EQ(run.exit_code, 0);
+  std::vector<std::string> deleted;
+  for (const v1::Event& e : run.events) {
+    if (e.has_file_change() && e.file_change().op() == v1::FileChange::OP_UNLINK) {
+      deleted.push_back(e.file_change().path());
+    }
+  }
+  const std::vector<std::string> expected = {a + "/target.txt", b + "/target.txt"};
+  EXPECT_EQ(deleted, expected);
+}
+
 TEST(FileProbeTest, OpenFilesListsAFileOnlyWhileItIsOpen) {
   ASSERT_EQ(geteuid(), 0U) << "run with sudo";
   const TempDir dir;

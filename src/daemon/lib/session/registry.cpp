@@ -20,6 +20,18 @@ std::string_view bounded(const char* data, std::uint32_t length, std::size_t cap
   return {data, length < capacity ? length : capacity};
 }
 
+// Absolute form of a syscall path argument. A path relative to the working
+// directory is joined with cwd, the directory the probe read at the call;
+// without it, or relative to another directory fd, the path stays relative
+// rather than being joined with a guessed base (/proc/<pid>/cwd read later
+// may be gone or another directory).
+std::string absolute(std::string path, std::int32_t dfd, std::string_view cwd) {
+  if (path.empty() || path.starts_with('/') || dfd != AT_FDCWD_VALUE || cwd.empty()) {
+    return path;
+  }
+  return std::string(cwd) + (cwd.ends_with('/') ? "" : "/") + path;
+}
+
 }  // namespace
 
 std::string new_session_id(std::int64_t unix_ms) {
@@ -367,20 +379,6 @@ void Registry::on_file_open(const at_file_open& record) {
   }
 }
 
-std::string Registry::absolute(std::uint32_t pid, std::string path, std::int32_t dfd,
-                               std::string_view probe_cwd) {
-  if (path.starts_with('/') || path.empty() || dfd != AT_FDCWD_VALUE) {
-    return path;  // a directory fd other than the cwd is not followed
-  }
-  // The probe's cwd is exact; /proc is a fallback that fails once the
-  // process has exited.
-  const std::string cwd = probe_cwd.empty() ? procfs_.cwd(pid) : std::string(probe_cwd);
-  if (cwd.empty()) {
-    return path;
-  }
-  return cwd + (cwd.ends_with('/') ? "" : "/") + path;
-}
-
 void Registry::on_file_change(const at_file_change& record) {
   const std::uint32_t pid = record.header.tgid;
   const std::uint32_t path_len = record.path_len > 0 ? record.path_len - 1 : 0;
@@ -389,12 +387,11 @@ void Registry::on_file_change(const at_file_change& record) {
                                    ? std::string_view()
                                    : bounded(record.cwd, record.cwd_len, sizeof(record.cwd));
   std::string path =
-      absolute(pid, std::string(bounded(record.path, path_len, AT_PATH_MAX)), record.dfd, cwd);
-  std::string new_path =
-      record.op == AT_CHANGE_RENAME
-          ? absolute(pid, std::string(bounded(record.new_path, new_len, AT_PATH_MAX)),
-                     record.new_dfd, cwd)
-          : std::string();
+      absolute(std::string(bounded(record.path, path_len, AT_PATH_MAX)), record.dfd, cwd);
+  std::string new_path = record.op == AT_CHANGE_RENAME
+                             ? absolute(std::string(bounded(record.new_path, new_len, AT_PATH_MAX)),
+                                        record.new_dfd, cwd)
+                             : std::string();
   const std::scoped_lock lock(mutex_);
   Active* active = find_by_index(record.header.session_id);
   if (active == nullptr) {

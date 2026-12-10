@@ -144,15 +144,12 @@ pub fn describe(body: &EventBody) -> (&'static str, String) {
             ),
         ),
         EventBody::FileChange {
-            op, path, new_path, ..
-        } => (
-            "file change",
-            if new_path.is_empty() {
-                format!("{op} {path}")
-            } else {
-                format!("{op} {path} → {new_path}")
-            },
-        ),
+            op,
+            path,
+            new_path,
+            result,
+            ..
+        } => ("file change", change_text(op, path, new_path, *result)),
         EventBody::Loss { dropped } => (
             "loss",
             format!("{dropped} events lost (session incomplete)"),
@@ -162,6 +159,28 @@ pub fn describe(body: &EventBody) -> (&'static str, String) {
             "event type not known to this dashboard".to_string(),
         ),
     }
+}
+
+/// A change path that is not absolute was recorded without the directory it
+/// was relative to: it is shown as such rather than joined with a guess.
+fn change_path(path: &str) -> String {
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("{path} (relative path only; base directory unknown)")
+    }
+}
+
+pub fn change_text(op: &str, path: &str, new_path: &str, result: i32) -> String {
+    let mut text = if new_path.is_empty() {
+        format!("{op} {}", change_path(path))
+    } else {
+        format!("{op} {} → {}", change_path(path), change_path(new_path))
+    };
+    if result != 0 {
+        text.push_str(&format!("  failed ({result})"));
+    }
+    text
 }
 
 fn access_label(access: &str) -> &'static str {
@@ -244,6 +263,22 @@ pub fn program(e: &AlertEvidence) -> String {
 mod tests {
     use super::*;
     use api_types::ProcessRef;
+
+    #[test]
+    fn change_paths_are_absolute_or_marked_relative() {
+        assert_eq!(
+            change_text("unlink", "/tmp/a/target.txt", "", 0),
+            "unlink /tmp/a/target.txt"
+        );
+        assert_eq!(
+            change_text("unlink", "target.txt", "", -2),
+            "unlink target.txt (relative path only; base directory unknown)  failed (-2)"
+        );
+        assert_eq!(
+            change_text("rename", "/tmp/a", "b", 0),
+            "rename /tmp/a → b (relative path only; base directory unknown)"
+        );
+    }
 
     #[test]
     fn formats_times() {

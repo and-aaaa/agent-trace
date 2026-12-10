@@ -291,7 +291,7 @@ TEST_F(RegistryFileTest, FileChanges) {
   EXPECT_EQ(changes[1].path(), "/home/demo/project/nodir/x");
   EXPECT_EQ(changes[1].result(), -ENOENT);
   EXPECT_EQ(changes[2].op(), v1::FileChange::OP_RENAME);
-  EXPECT_EQ(changes[2].path(), "/home/demo/project/a.txt");
+  EXPECT_EQ(changes[2].path(), "a.txt");  // no cwd from the probe: stays relative
   EXPECT_EQ(changes[2].new_path(), "/tmp/b.txt");
   EXPECT_EQ(changes[3].op(), v1::FileChange::OP_UNLINK);
   EXPECT_EQ(changes[3].result(), -ENOENT);
@@ -299,8 +299,8 @@ TEST_F(RegistryFileTest, FileChanges) {
   EXPECT_EQ(changes[4].path(), "/srv/new.txt");  // fd 3 of this process
 }
 
-// The working directory read by the probe wins over /proc, which may be
-// gone or changed by the time the record is handled.
+// Paths are joined only with the working directory read by the probe at the
+// call; /proc (here /home/demo/project) is never used as a guessed base.
 TEST_F(RegistryFileTest, FileChangeUsesTheProbeWorkingDirectory) {
   start();
   auto record =
@@ -310,7 +310,7 @@ TEST_F(RegistryFileTest, FileChangeUsesTheProbeWorkingDirectory) {
   record.cwd_len = static_cast<std::uint32_t>(cwd.size());
   registry_.on_file_change(record);
   auto truncated = record;
-  truncated.cwd_truncated = 1;  // incomplete: fall back to /proc
+  truncated.cwd_truncated = 1;  // incomplete: relative, not joined with /proc's cwd
   registry_.on_file_change(truncated);
   std::vector<std::string> paths;
   for (const v1::Event& e : events()) {
@@ -320,7 +320,7 @@ TEST_F(RegistryFileTest, FileChangeUsesTheProbeWorkingDirectory) {
   }
   ASSERT_EQ(paths.size(), 2U);
   EXPECT_EQ(paths[0], "/probe/dir/a.txt");
-  EXPECT_EQ(paths[1], "/home/demo/project/a.txt");
+  EXPECT_EQ(paths[1], "a.txt");
 }
 
 // Without a rule file no alerts are attached (alerts disabled).

@@ -185,11 +185,6 @@ class Registry {
   void emit_close(Active& active, std::uint64_t file, const at_open_file* last,
                   std::int64_t time_unix_ns);
   void attach_alerts(Active& active, v1::Event& event);
-  // Absolute form of a syscall path argument: relative paths are joined with
-  // the process's working directory when dfd is AT_FDCWD.
-  // cwd: the working directory read by the probe at the call, else empty.
-  [[nodiscard]] std::string absolute(std::uint32_t pid, std::string path, std::int32_t dfd,
-                                     std::string_view cwd = {});
 
   Kernel& kernel_;
   ProcFs& procfs_;

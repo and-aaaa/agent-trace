@@ -548,3 +548,13 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 특권 테스트(작업본 `3095578`): exit 2. 로그: `on_unlink_enter` 적재 실패 `-EACCES`, `R7 unbounded memory access` — `cwd_write`의 `s->dentries[idx]`에서 범위 검사한 레지스터와 인덱싱한 레지스터가 달라 검증기가 범위를 모름. 수정: 깊이 64(2의 거듭제곱)로 바꾸고 인덱스를 `& 63`로 마스크, `barrier_var`로 컴파일러가 마스크를 없애지 못하게 함. 객체 디스어셈블에서 `cwd_collect`·`cwd_write`의 `&= 0x3f` 확인. 일반 권한 build-tests 0, test 60 통과, fmt-check 0.
 
 특권 테스트(작업본 `2047723`, 11:5x KST): exit 2, 3/6 실패. 로그: `on_unlink_enter` `-E2BIG`, `processed 1000001 insns`, 마지막 위치는 `cwd_write` 콜백의 반복(`goto pc-36`). 이 커널의 검증기는 `bpf_loop` 콜백도 반복마다 상태를 따라가며, 스택의 `w->off`·`w->n` 값이 매번 달라 상태가 수렴하지 않은 것으로 판단. 약속대로 cwd 읽기 수정은 마감 전 제출본에 넣지 않는다(제출본 `32a1fef` 유지). 남은 한계: 바로 끝나는 프로세스의 삭제·이름 변경 상대 경로는 상대 경로로 기록될 수 있다.
+
+## 2026-12-10 — 4번째 시도: cwd 걷기 상태를 맵에 (브랜치 `feature/005-change-cwd`)
+
+사용자 결정: 제출본 `32a1fef` 보존(로컬 브랜치 `verified/file-changes`), 별도 브랜치에서 한 번 더. 기준: 두 작업 폴더에서 같은 상대 경로를 지웠을 때 화면에서 대상이 구분될 것. 기준 폴더를 모르면 추정해 붙이지 말고 "상대 경로만 확인됨"으로 표시. 마감 전에 특권 테스트와 브라우저 검증을 모두 통과해야 제출본에 합침.
+
+이전과 다른 점: 1~3번째는 반복 상태(n, off)가 스택에 있어 검증기가 값마다 다른 상태로 추적 → E2BIG/EACCES. 이번에는 걷기 상태·dentry 목록·cwd 버퍼를 모두 per-CPU 맵 값(`cwd_walks`)에 두고 `bpf_loop` 콜백의 ctx는 NULL. 맵에서 읽은 값은 검증기에 미지수라 콜백 상태가 한 번에 수렴할 것으로 기대. 인덱스는 `& 63`, 버퍼 오프셋은 비교로 범위 확정(디스어셈블 확인).
+
+동작 변경: 파일 변경 경로의 `/proc/<pid>/cwd` 대체를 없앰 — 프로브가 읽은 기준 폴더가 없으면 상대 경로 그대로 저장. 대시보드는 `/`로 시작하지 않는 변경 경로에 "(relative path only; base directory unknown)", 실패면 "failed (코드)"를 붙임. 실패한 open(실패한 생성 포함)은 기존대로 `/proc` cwd 사용(범위 밖, 한계로 남김).
+
+새 특권 테스트 `SameRelativeDeleteInTwoDirectoriesIsDistinguished`: 한 프로세스가 project-a와 project-b에서 각각 `unlink("target.txt")` 후 `/`로 이동 — 두 삭제 경로가 각 폴더의 절대 경로여야 통과(나중에 /proc를 읽는 방식으로는 구분 불가). 일반 권한: daemon build-tests 0, test 60 통과, fmt-check 0, monitor 빌드 0, test-monitor(24) 0, lint-monitor 0.

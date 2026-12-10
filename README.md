@@ -1,14 +1,162 @@
 # agent-trace
 
-Local observability for a command and its child processes on Linux: process,
-file, and network activity recorded with eBPF, stored in SQLite, and shown in a
-local dashboard (see `PRD.md`). This repository is an assignment prototype in
-progress: only the development environment and the daemon build skeleton exist
-so far.
+Local observability for a command and its child processes on Linux. Run a
+command (for example an AI coding agent) under `agent-trace run`, and see in a
+local dashboard which programs it started, which files they opened and read,
+and which of those actions matched a risk rule. Events are collected with
+eBPF by a root daemon (`agent-traced`), stored in SQLite, and shown by a local
+web dashboard on `127.0.0.1` only.
 
-Related documents: `PRD.md` (the supplied PRD, converted from PDF),
-`DECISION.md` (gaps, interpretations, and decisions), `docs/DEV_LOG.md`
-(commands and results), `CLAUDE.md` (working rules for this assignment).
+This is an assignment prototype built from `PRD.md`. What works today and what
+is missing is listed under [Implementation status](#implementation-status).
+
+Related documents: `PRD.md` (the supplied PRD, converted from PDF; not
+edited), `DECISION.md` (gaps, interpretations, user decisions and Claude's
+assumptions), `docs/DEV_LOG.md` (every command run and its result),
+`CLAUDE.md` (working rules for this assignment).
+
+---
+
+## 처음 실행하기
+
+아래 명령은 모두 개발 PC(WSL 2 Ubuntu 24.04)에서 실제로 실행해 확인한 것이다.
+`sudo`가 붙은 명령은 관리자 권한이 필요하다. 처음 한 번은 [Development environment](#development-environment)의 패키지 설치가 필요하다.
+
+1. 빌드 (일반 권한, 저장소 폴더에서):
+   ```sh
+   git submodule update --init --recursive
+   make
+   make build-tests
+   ```
+   끝에 오류 없이 프롬프트로 돌아오면 된다. 결과물은 `build/daemon/agent-traced`(수집 데몬)와 `build/monitor/agent-trace`(명령과 대시보드)다.
+
+2. 수집 데몬 시작 (터미널 1, 관리자 권한). 기본 규칙을 저장소에서 바로 읽게 한다:
+   ```sh
+   sudo build/daemon/agent-traced --rules src/packaging/rules.toml
+   ```
+   `9 rule(s) loaded`와 `probes attached; listening on /run/agent-trace/agent-trace.sock`가 보이면 준비된 것이다. 이 창은 켜 둔다. 끝낼 때는 Ctrl+C.
+
+3. 대시보드 시작 (터미널 2, 일반 권한):
+   ```sh
+   build/monitor/agent-trace monitor
+   ```
+   `dashboard at http://127.0.0.1:8730/`가 나오면 브라우저에서 그 주소를 연다.
+
+4. 명령 하나를 기록해 보기 (터미널 3, 일반 권한). 가짜 값만 들어 있는 테스트 파일을 만든다:
+   ```sh
+   mkdir -p /tmp/agent-trace-demo && cd /tmp/agent-trace-demo
+   printf 'API_KEY=fake-value-for-agent-trace-demo\n' > .env
+   ~/agent-trace/build/monitor/agent-trace run -- sh -c 'cat .env > /dev/null; /bin/true --token=fake-secret-value; exit 3'
+   ```
+   (`~/agent-trace`는 이 저장소 위치로 바꾼다.) 마지막 줄에 `ended: … events, 1 alerts (1 critical), loss: none`이 나오고, 종료 코드는 명령과 같은 3이다.
+
+5. 브라우저에서 확인:
+   - 세션 목록 맨 위에 방금 명령이 있고 Alerts 칸이 1이다. 누르면 상세 화면이 열린다.
+   - **Alerts**에 빨간 카드 "Sensitive file read": 파일 `/tmp/agent-trace-demo/.env`, 프로그램 `/usr/bin/cat`, 읽은 바이트 수, 이유(규칙 `secret-dotenv`).
+   - "Show event #N in the timeline"을 누르면 타임라인의 그 줄로 이동한다.
+   - 타임라인의 `/bin/true` 줄에는 인자가 `--token=***`로 가려져 있다.
+   - 데몬을 Ctrl+C로 끄고 2번으로 다시 켠 뒤 같은 주소를 새로고침해도 같은 기록이 보인다.
+
+화면 위쪽 "What this record covers — and what it does not"에 이 빌드가 기록하지 않는 것(네트워크, 파일 생성·삭제 등)이 적혀 있다. **경고가 0건이라고 위험한 일이 없었다는 뜻은 아니다.** 규칙 파일 없이 데몬을 켜면 시작할 때 `risk alerts are disabled`가 출력되고 경고가 만들어지지 않는다.
+
+## 이벤트 한 건이 화면에 뜨기까지
+
+`cat .env` 한 번이 화면의 경고 카드가 되는 경로:
+
+1. **커널에서 관측** — `cat`이 `.env`를 열면 eBPF 프로그램이 절대 경로·열기 모드·결과를 잡고, 읽을 때마다 그 열린 파일의 읽기 횟수·바이트를 센다. 닫을 때 합계를 낸다. (`src/daemon/src/bpf/process.bpf.c`)
+2. **세션에 귀속** — 데몬이 이벤트를 `agent-trace run`이 등록한 세션의 프로세스와 연결하고 순번(seq)을 붙인다. (`src/daemon/lib/session/registry.cpp`)
+3. **규칙 평가** — 저장 전에 모든 이벤트를 규칙과 비교한다. `.env`를 읽기 모드로 열었으므로 `secret-dotenv`가 맞고 경고가 이벤트에 붙는다. (`src/daemon/lib/rules/rules.cpp`, 규칙은 `src/packaging/rules.toml`)
+4. **저장** — 이벤트와 경고를 SQLite(`/var/lib/agent-trace/agent-trace.db`)에 저장한다. 데몬을 다시 켜도 남는다. (`src/daemon/lib/store/store.cpp`)
+5. **조회** — 대시보드 서버(`agent-trace monitor`)가 데몬의 Unix 소켓 API로 기록을 읽는다. 경고마다 같은 열린 파일의 읽기 합계를 찾아 "열기만 함(Sensitive file opened)"인지 "실제로 읽음(Sensitive file read)"인지 판정한다. (`src/monitor/server/src/evidence.rs`)
+6. **표시** — 브라우저가 1초마다 새 기록을 가져와 경고 카드와 타임라인을 그린다. (`src/monitor/dashboard/src/main.rs`)
+
+## 바꾸고 싶을 때 어디서 시작하나
+
+| 바꿀 것 | 시작 파일 | 바꾼 뒤 |
+|---|---|---|
+| 경고 규칙(무엇을 위험으로 볼지) | `src/packaging/rules.toml` (형식 설명이 파일 맨 위에 있다) | 데몬을 다시 시작. 빌드 불필요 |
+| 규칙 엔진(새 조건, 일치 방식) | `src/daemon/lib/rules/rules.cpp`, `rules.h`, 테스트 `src/daemon/tests/unit/rules_test.cpp` | `make`, `make test`, 데몬 재시작 |
+| 화면 문구·배치 | `src/monitor/dashboard/src/main.rs`(화면), `src/monitor/dashboard/src/format.rs`(문장), `src/monitor/dashboard/assets/style.css`(색) | `make`, 모니터 재시작, 브라우저 새로고침 |
+| 경고 근거 판정(opened/read) | `src/monitor/server/src/evidence.rs` | `make`, `make test`, 모니터 재시작 |
+| 수집기(무엇을 관측할지) | `src/daemon/src/bpf/process.bpf.c`(커널 쪽), `src/daemon/lib/kernel_abi/kernel_events.h`(커널↔데몬 구조체), `src/daemon/src/probes/process_probe.cpp`(읽기), `src/daemon/lib/session/registry.cpp`(이벤트 생성) | `make`, `make build-tests`, `sudo make test-privileged`, 데몬 재시작 |
+| 데몬↔모니터 계약 | `src/proto/agenttrace/v1/daemon.proto` (필드 추가만 허용, DEC-004) | `make` |
+
+## 테스트 규칙 추가 예시
+
+`/tmp/agent-trace-demo/notes.txt`를 읽으면 warn 경고가 뜨게 하는 규칙 하나를 더해 본다. `/etc`는 건드리지 않는다.
+
+1. 기본 규칙을 복사하고 규칙 하나를 덧붙인다 (일반 권한):
+   ```sh
+   cp src/packaging/rules.toml /tmp/agent-trace-demo/my-rules.toml
+   cat >> /tmp/agent-trace-demo/my-rules.toml <<'EOF'
+
+   [[rule]]
+   id = "demo-notes"
+   description = "Demo: notes.txt in /tmp/agent-trace-demo opened for reading"
+   severity = "warn"
+   event = "file_open"
+   path = "/tmp/agent-trace-demo/notes.txt"
+   access = "read"
+   EOF
+   printf 'fake note for the agent-trace demo\n' > /tmp/agent-trace-demo/notes.txt
+   ```
+2. 데몬 창에서 Ctrl+C 후, 이 규칙 파일로 다시 시작한다:
+   ```sh
+   sudo build/daemon/agent-traced --rules /tmp/agent-trace-demo/my-rules.toml
+   ```
+   `10 rule(s) loaded from /tmp/agent-trace-demo/my-rules.toml`이 나와야 한다. 규칙에 오타가 있으면 `invalid rules: <파일>:<줄>: <이유>`를 출력하고 시작하지 않는다.
+3. 실행하고 확인한다:
+   ```sh
+   cd /tmp/agent-trace-demo && ~/agent-trace/build/monitor/agent-trace run -- cat notes.txt
+   ```
+   마지막 줄이 `… 1 alerts (0 critical) …`(warn은 critical이 아니다)이고, 상세 화면 Alerts에 주황색 카드가 생긴다. 규칙 `demo-notes`, 프로그램 `/usr/bin/cat`, 35 bytes를 읽었다고 나온다.
+
+참고: 화면 제목은 `file_open` 규칙이면 모두 "Sensitive file opened/read"로 나온다(DEC-030).
+
+---
+
+## Implementation status
+
+Status words: **verified** = run on the development machine, real kernel
+events, result checked (evidence in `docs/DEV_LOG.md`); **unit-tested** =
+logic covered by unprivileged tests only; **not implemented**.
+
+The user's reading of the client's goal (see what actually happened on the
+machine after delegating work to an AI agent) is recorded separately from the
+PRD requirements in `DECISION.md` DEC-040; it set the verification bar for
+alerts (program, time, file, action, and reason visible; opened vs read told
+apart; out-of-scope actions not mistaken for "clean").
+
+| Requirement | Status | Evidence / what is missing |
+|---|---|---|
+| REQ-SESS (RUN sessions), REQ-PROC (fork/exec/exit), REQ-STORE-1/3 (SQLite, masking) | verified | DEV_LOG 2026-12-09 "DEC-017 E2E" and 2026-12-10 runs: real `run` sessions, masking `--token=***`, exit code passed through, reopened after daemon restart |
+| REQ-FILE-1 open/close with path, flags, result | verified (existing and missing files) | privileged test `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted`; permission-denied (EACCES) not tested |
+| REQ-FILE-2 per-handle read/write totals | verified | `FileProbeTest.ReadsAreAggregatedPerHandle`: 10 × 4096 B from 30 000 B → 10 calls, 40 960 requested, 30 000 actual |
+| REQ-FILE-3 create/unlink/rename/truncate | not implemented | proto body `FileChange` exists (DEC-029), no collection |
+| REQ-FILE-4 Open Files | verified in the daemon; dashboard view not checked in a browser | `FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen`; files open before a session (WATCH) not covered |
+| REQ-FILE-5 covered I/O calls | verified for read/readv; listed below | not covered: mmap, sendfile, splice, io_uring |
+| REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; `/etc/agent-trace/rules.toml` default path not exercised (tests used `--rules`, DEC-038) |
+| REQ-ALERT-3 evaluated before storage, stored with the event | verified | real `run` sessions: alerts stored, shown, and shown again after restart; two-rule case unit-tested |
+| REQ-ALERT-4 default rules | file rules verified for `.env`; others unit-tested | `RulesDefault.PackagedRulesParse`; `docker.sock` rule loads but cannot fire (unix_connect not collected) |
+| REQ-ALERT-5 desktop notifications | not implemented | DEC-035 (`notify-send`) decided |
+| REQ-DASH-1/2/3 list, timeline, filters | verified (list, timeline); filters unit-tested | filter controls and dark theme not checked in a browser |
+| REQ-DASH-4 Open Files view | built, not checked in a browser | |
+| REQ-DASH-5 severity highlight, loss marker | alert highlight verified (critical, warn) | loss marker only unit/visual with fake data |
+| REQ-NET-1..4 network | not implemented | |
+| REQ-WATCH, REQ-CLI `watch`, `daemon start/stop` | not implemented | start the daemon with `sudo build/daemon/agent-traced` |
+| REQ-STORE-2 retention, config file | not implemented | |
+| REQ-DEMO, REQ-BUILD-2/3 (Pages, Releases) | not implemented | no push or deployment was approved (DEC-032) |
+| NFR measurements | not measured | |
+| CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
+| `make lint-daemon` | not passing locally | needs clang-tidy-19, not installed (DEC-006, DEC-041) |
+
+Where to continue (suggested order): REQ-ALERT-5 notifications
+(`src/monitor/cli/src/`), REQ-FILE-3 change events (`process.bpf.c` +
+`registry.cpp`), REQ-NET, WATCH. Open decisions waiting for the PRD author or
+the user are marked "결정 대기" in `DECISION.md`.
+
+Git: the branch `feature/001-daemon-build-skeleton` is the submission. The
+local branch `verified/stage1-run` marks the earlier verified RUN-only state.
 
 ## Repository layout
 
@@ -16,29 +164,12 @@ All source code is under `src/` (DEC-021):
 
 | Path | Contents |
 |---|---|
-| `src/daemon/` | `agent-traced` (C++23, eBPF): `src/` program, `lib/` libraries, `tests/`, `external/` submodules libbpf v1.8.0 and bpftool v7.8.1 |
-| `src/monitor/` | Rust workspace: `cli` (`agent-trace`), `server`, `dashboard` (Dioxus web), `daemon-client`, `api-types` |
+| `src/daemon/` | `agent-traced` (C++23, eBPF): `src/` program and BPF code, `lib/` libraries (rules, session, store), `tests/`, `external/` submodules libbpf v1.8.0 and bpftool v7.8.1 |
+| `src/monitor/` | Rust workspace: `cli` (`agent-trace`), `server` (local HTTP API, alert evidence), `dashboard` (Dioxus web), `daemon-client`, `api-types` |
 | `src/proto/` | CON-daemon-api contract `agenttrace/v1/daemon.proto` and vendored `google/rpc` protos |
-| `build/` | build outputs (not tracked): `build/daemon/agent-traced`, `build/monitor/agent-trace` |
+| `src/packaging/` | default rule file `rules.toml` (REQ-ALERT-4) |
+| `build/` | build outputs (not tracked) |
 | `docs/` | `DEV_LOG.md`, `PROTO_RECONSTRUCTION.md`, superseded `DECISIONS.md` |
-
-## Status against the PRD
-
-Status words: **verified** = run and checked on the development machine;
-**built** = compiles and unprivileged tests pass, privileged check pending;
-**not started**.
-
-| PRD feature | Scope | Status |
-|---|---|---|
-| FEAT-000 | Development environment, tool versions | verified; `src/proto/` is compiled by `protoc` in every `make` (DEC-003) |
-| FEAT-001 | Daemon build skeleton: Makefile, `lib/common`, one eBPF program (`exec_count`) attached by `agent-traced`, unit and privileged tests, fmt/lint, CI | verified except lint and CI: build, unit tests, real eBPF attach (`sudo build/daemon/agent-traced`), and real exec observation (`sudo make test-privileged`, count == 1 after the WSL 2 PID-namespace fix, DEC-005). `make lint-daemon` pending clang-tidy-19 (DEC-006). CI workflow written, never run (no remote) |
-| 1단계 RUN flow (DEC-017) | Daemon: process fork/exec/exit capture per session, masking, SQLite store, gRPC API on a Unix socket (`src/proto/`, DEC-004). Monitor: `agent-trace run`, `monitor`, `stop`, `daemon status`; local dashboard (session list, session timeline, filters, loss marker, themes) | verified with the real daemon on WSL 2: a `run` session's real events (11) stored, shown in Chrome with `--token=***` masking and exit code 3, and shown again after a daemon restart. Not checked: filter controls and dark theme in the browser, `stop` against a live session |
-| Other FEAT-002 … FEAT-020 | File/network capture, alerts and rules, WATCH, config, `daemon start/stop`, web demo, release, NFR measurement | not started (scope decided after the RUN flow, DEC-017) |
-
-Not implemented: `agent-trace watch`, `agent-trace daemon start|stop`
-(start the daemon with `sudo build/daemon/agent-traced`), file and network
-events, alerts, StreamEvents use by the dashboard (it polls ListEvents every
-second), web demo, release binaries.
 
 ## Development environment
 
@@ -46,7 +177,7 @@ Supported platform: Ubuntu 24.04 x86_64 with a kernel ≥ 5.15 that exposes BTF
 (`/sys/kernel/btf/vmlinux`). Checked on WSL 2 (Ubuntu 24.04.5, kernel
 6.18.58.1-microsoft-standard-WSL2).
 
-Install the packages (run by the owner; needs sudo):
+Install the packages (needs sudo):
 
 ```sh
 sudo apt-get update
@@ -56,7 +187,12 @@ sudo apt-get install -y make g++ clang llvm clang-format clang-tidy clang-tidy-1
 ```
 
 `clang-tidy-19` is listed because clang-tidy 18 cannot parse libstdc++'s
-`<expected>` (DEC-006). It has not been installed and checked yet.
+`<expected>` (DEC-006); it is not installed on the development machine.
+
+Monitor toolchain (DEC-019), installed per user without sudo: Rust 1.100.1 via
+rustup with the `wasm32-unknown-unknown` target, and `dx` 0.7.11 (crate
+`dioxus-cli` 0.7.11, listed by `cargo install --list`). On its first release build `dx`
+downloads `wasm-opt` from GitHub into its own cache.
 
 Versions checked on the development machine:
 
@@ -65,81 +201,57 @@ Versions checked on the development machine:
 | GNU Make | 4.3 |
 | g++ | 13.3.0 |
 | clang, clang-format, llvm-strip | 18.1.3 |
-| clang-tidy-19 | 19.1.1 available in Ubuntu 24.04; not yet installed or checked |
 | bear | 3.1.3 |
-| pkg-config | 1.8.1 |
 | protoc / libprotobuf | 3.21.12 |
-| gRPC C++ (grpc++, grpc_cpp_plugin) | 1.51.1 |
+| gRPC C++ | 1.51.1 |
 | SQLite | 3.45.1 |
 | GoogleTest | 1.14.0 |
-| libelf / zlib / libcap | 0.190 / 1.3 / 2.66 |
 | toml++ | 3.4.0 |
-| libbpf (submodule) | v1.8.0 |
-| bpftool (submodule) | v7.8.1 |
+| libbpf / bpftool (submodules) | v1.8.0 / v7.8.1 |
 
-Checks (no root needed), both passed:
+## Build and test reference
+
+Run as a normal user in the repository. `make clean` … `make build-tests`:
+clean rebuild of commit `a01a38a`; lint and format checks: the same sources
+in the feature worktree (DEV_LOG 2026-12-10):
 
 ```sh
-pkg-config --exists grpc++ protobuf sqlite3 gtest_main && echo ok
-ls -l /sys/kernel/btf/vmlinux
+make clean            # exit 0
+make                  # exit 0: build/daemon/agent-traced, build/monitor/agent-trace (dashboard embedded)
+make test             # exit 0: daemon 58 unit tests, monitor 20 Rust tests
+make build-tests      # exit 0, also builds the privileged tests
+make lint-monitor     # exit 0 (clippy -D warnings)
+make -C src/monitor fmt-check   # exit 0
+make -C src/daemon fmt-check    # exit 0
 ```
 
-Monitor toolchain (DEC-019), installed per user without sudo:
-Rust 1.100.1 via rustup with the `wasm32-unknown-unknown` target, and
-`dx` 0.7.11 (crate `dioxus-cli` 0.7.11, listed by `cargo install --list`). On its first
-release build `dx` downloads `wasm-opt` from GitHub into its own cache.
-
-## Build
-
-Commands reproduced on the development machine as a normal user, with their
-results:
+With sudo (after `make build-tests`):
 
 ```sh
-git submodule update --init --recursive   # ok
-make                                      # exit 0, no warnings; builds build/daemon/agent-traced and build/monitor/agent-trace (dashboard embedded)
-make test                                 # exit 0: daemon 40/40 unit tests, monitor 15/15 Rust tests
-make lint-monitor                         # exit 0 (clippy -D warnings)
-make -C monitor fmt-check                 # exit 0
-make fmt-check-daemon                     # exit 0
-make build-tests                          # exit 0, also builds the privileged test
-build/daemon/agent-traced --version       # "agent-traced 0.0.0-dev", exit 0
-build/daemon/agent-traced                 # as a normal user: one "agent-traced: error: ..." line, exit 1
-build/monitor/agent-trace --version       # "agent-trace 0.0.0-dev", exit 0
-build/monitor/agent-trace run -- no-such-cmd-xyz   # "...: command not found", exit 127
-build/monitor/agent-trace run -- true     # daemon not running: "daemon is not running or cannot trace; ...", exit 125
-build/monitor/agent-trace daemon status   # daemon not running: "agent-trace: daemon is not running", exit 3
-build/monitor/agent-trace monitor         # daemon not running: error line, exit 1
-```
-
-Run by the owner with sudo (after `make build-tests`), with their results:
-
-```sh
-sudo make test-privileged                 # [  PASSED  ] 2 tests (exec count == 1; RUN session records the process tree)
-sudo build/daemon/agent-traced            # "probes attached; listening on /run/agent-trace/agent-trace.sock"; Ctrl-C -> "SIGINT received, exiting", exit 0
-                                          # (one later stop, after several Ctrl-C presses, showed exit code 130; cause not investigated)
-```
-
-With the daemon running (owner, sudo, in another terminal), as a normal user:
-
-```sh
-build/monitor/agent-trace daemon status   # "daemon running: version 0.0.0-dev, API v1, ...", exit 0
-build/monitor/agent-trace monitor         # "dashboard at http://127.0.0.1:8730/"; open it in a browser
-build/monitor/agent-trace run -- sh -c '/bin/true --token=fake-secret-value; sleep 1; exit 3'
-                                          # "session <id> started (dashboard: http://127.0.0.1:8730/#/sessions/<id>, ...)"
-                                          # "session <id> ended: 8 events, 0 alerts (0 critical), loss: none"; exit 3
-```
-
-In the browser the session shows 8 events (sh exec, `/bin/true --token=***`
-created/exec/exit, sleep created/exec/exit, sh exit 3). After restarting the
-daemon, the same URL shows the same ended session and events.
-
-Not yet passing:
-
-```sh
-make lint-daemon                          # needs clang-tidy-19 (DEC-006); fails with clang-tidy 18
+sudo make test-privileged   # [  PASSED  ] 5 tests (exec count, RUN process tree, file open/read/missing with alerts, 10×4096 read totals, Open Files)
 ```
 
 `sudo make test-privileged` stops with "run 'make build-tests' first" if its
-binary is missing or older than the sources, so sudo never creates root-owned
-files under `build/` (`find build -user root` printed nothing after the runs so
-far).
+binary is older than the sources, so sudo never creates root-owned files under
+`build/`.
+
+Daemon options: `--socket <path>` (default
+`/run/agent-trace/agent-trace.sock`), `--db <path>` (default
+`/var/lib/agent-trace/agent-trace.db`), `--rules <path>` (default
+`/etc/agent-trace/rules.toml`). To install the default rules at the PRD path
+(not exercised on the development machine yet):
+
+```sh
+sudo install -D -m 0644 src/packaging/rules.toml /etc/agent-trace/rules.toml
+```
+
+A database created by an older build (schema 1) is migrated to schema 2 on
+first open; an older daemon then refuses that database. Use `--db` with a new
+path to keep an older database untouched.
+
+## Not recorded by this build
+
+Network activity; file creation, deletion, rename and truncation; data moved
+by memory mapping, `sendfile`, `splice`, or `io_uring` (REQ-FILE-5). Reads by
+a child process through an inherited file descriptor count toward the handle
+of the process that opened it (DEC-039).

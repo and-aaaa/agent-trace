@@ -455,3 +455,16 @@ RUN ② 읽기: `agent-trace run -- cat .env`
 검증 결과 정리(실제 이벤트, 예시 데이터 아님): 실제 파일 open → 저장 전 규칙 평가 → 경고 저장 → 브라우저에서 프로그램·시각·파일·열기 모드·관측(열기만/읽기)·규칙 근거 확인 → 재시작 후 재조회. 같은 RUN으로 기존 RUN 흐름(수집·저장·종료 코드·브라우저 조회)도 새 빌드에서 동작.
 
 여전히 미검증: 권한 거부 open(EACCES), `/etc/agent-trace/rules.toml` 기본 경로 시작, 로컬 C++ lint(DEC-041), REQ-ALERT-4 docker.sock, REQ-ALERT-5 알림, 다크 테마에서의 경고 색.
+
+## 2026-12-10 — 제출 브랜치 반영, 제출 사본 클린 재빌드, README 예시 확인
+
+- `feature/001-daemon-build-skeleton`을 `feature/002-file-alerts`로 fast-forward(`a01a38a`). 이전 검증 시점은 로컬 브랜치 `verified/stage1-run`(`4f45a9a`). push 없음.
+- `~/agent-trace` 클린 재빌드: `make clean` 0 → `make` 0 → `make test` 0(데몬 58, 모니터 20) → `make build-tests` 0. 버전 `a01a38a-dirty`(dirty = DEC-023 파일 모드 표시 7건, 내용 차이 없음).
+- 작업본 모니터 PID 155491: 종료 직전 실행 파일 `/home/dev/agent-trace/.wt/alerts/build/monitor/agent-trace`, 명령줄 `monitor --no-open` 확인 후 그 PID만 종료. 제출 사본 모니터를 PID 170654로 시작.
+- 사용자: `~/agent-trace`에서 `sudo build/daemon/agent-traced --rules /tmp/agent-trace-demo/my-rules.toml --db /var/lib/agent-trace/alerts-test.db` → `10 rule(s) loaded`, `probes attached`. (첫 시도는 붙여넣기 줄바꿈으로 `--db` 경로가 빠져 사용법 오류로 끝남; 실행된 것 없음.) 그 전 한 번은 작업본 데몬(`ad88676`)으로 같은 RUN을 했고, 그 결과는 README 근거로 쓰지 않음.
+- `agent-trace daemon status` → `version a01a38a-dirty`. 테스트 규칙 `demo-notes`(기본 9개 + 1, warn, `/tmp/agent-trace-demo/notes.txt` 읽기 모드):
+  - `agent-trace run -- cat notes.txt` → 세션 `01a25d92-81c9-7364-8a99-c4cd7f7a1d07`, exit 0, `ended: 71 events, 1 alerts (0 critical), loss: none`.
+  - `agent-trace run -- sh -c 'cat .env > /dev/null; /bin/true --token=fake-secret-value; exit 3'` → 세션 `01a25d92-8243-7cc0-b9d1-69f7a7941f52`, exit 3, `ended: 145 events, 1 alerts (1 critical), loss: none`.
+  - 직전 작업본 데몬 실행에서 경고 근거 API 확인: `demo-notes` warn, `/usr/bin/cat`, 35 B read; `secret-dotenv` critical, 40 B read.
+- 제출 사본의 `sudo make test-privileged` 결과는 아직 받지 않음(작업본에서는 5/5 통과).
+- README 재작성: 처음 실행하기, 이벤트 한 건의 경로, 수정 시작 파일, 테스트 규칙 예시, REQ별 구현 현황과 증거. README의 명령은 위에서 확인한 것만 사용. `/etc` 설치 명령은 "미확인"으로 표시.

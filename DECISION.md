@@ -84,6 +84,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-039 | 경고 근거 계산과 "opened / read" 판정 위치 | Claude 가정 | 확인 대기 | 실제 데몬·브라우저 확인(2026-12-10) |
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
 | DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
+| DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND` | Claude 가정 | 확인 대기 | 호출 경로 확인, 팝업 미확인 |
 
 ---
 
@@ -548,3 +549,13 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** —
+
+### DEC-042. 알림 동작 세부와 `AGENT_TRACE_NOTIFY_SEND`
+- **Related Requirement:** REQ-ALERT-5, DEC-035.
+- **Issue:** 알림을 언제 어떻게 보내는지(대상 경고, 실패 시 재시도, 이미 있던 경고)와, 데스크톱 없이 호출 경로를 시험하는 방법이 PRD에 없다.
+- **Decision (Claude 가정):** critical 경고마다 1회 호출. 첫 실패 후 경고 1줄을 출력하고 그 프로세스에서는 더 호출하지 않는다. `monitor`는 시작 전에 저장된 경고를 다시 알리지 않는다. 테스트용으로 `AGENT_TRACE_NOTIFY_SEND` 환경 변수가 호출할 프로그램을 바꾼다(인자는 notify-send와 같음).
+- **Reason:** 알림이 안 되는 환경에서 매 경고마다 실패 메시지가 쌓이지 않게 하고, 데스크톱 없이도 호출 내용을 확인하기 위해.
+- **Impact:** `src/monitor/cli/src/notify.rs`, `run.rs`, `main.rs`. 문서화되지 않은 환경 변수 하나.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 실제 데몬으로 실패 경고·호출 인자·monitor 경로 확인(DEV_LOG 2026-12-10). 실제 팝업 미확인.

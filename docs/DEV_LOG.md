@@ -479,3 +479,18 @@ RUN ② 읽기: `agent-trace run -- cat .env`
 - ProcessProbeTest.RunSessionRecordsTheProcessTree OK (839 ms)
 
 이로써 제출 사본에서 빌드, 단위 테스트, 특권 테스트, 실제 데몬 RUN → 경고 → 브라우저 확인이 모두 같은 소스로 확인됨. 보존: 로컬 브랜치 `verified/file-alerts`.
+
+## 2026-12-10 — 데스크톱 알림(REQ-ALERT-5) 호출 경로 (브랜치 `feature/003-notify`)
+
+구현: `src/monitor/cli/src/notify.rs`. `run`은 실행 중 1 s마다, 끝난 뒤 한 번 더 세션의 경고 이벤트를 읽는다. `monitor`는 1 s마다 사용자의 세션을 읽되 시작 전에 있던 경고는 다시 알리지 않는다. critical 경고마다 `notify-send --app-name=agent-trace --urgency=critical "agent-trace: critical alert" "<규칙 설명>\nfile <경로>\nPID <pid>, session <id>\n<대시보드 링크>"`를 호출한다(5 s 제한). 첫 실패에서 경고를 한 번 출력하고 이후 호출을 멈춘다. `AGENT_TRACE_NOTIFY_SEND`로 호출 프로그램 교체(테스트용, DEC-042).
+
+일반 권한 빌드·테스트: `make monitor` 0, `make test-monitor` 0(23 tests: 알림 3개 추가 — critical만 알림, 실패 시 1회 경고 후 중단, 없는/실패/성공 프로그램), `make lint-monitor` 0.
+
+실제 데몬(사용자가 `~/agent-trace`에서 `--rules src/packaging/rules.toml --db /var/lib/agent-trace/alerts-test.db`로 시작, `a01a38a-dirty`)으로 호출 경로 확인(Claude, 일반 권한, 가짜 `.env`):
+1. notify-send 없음(WSL에 `libnotify-bin` 미설치 상태 그대로): `agent-trace run -- cat .env` → `warning: desktop notifications are unavailable (cannot run notify-send: No such file or directory (os error 2)); alerts are still recorded and shown in the dashboard` 1줄, 요약 `1 alerts (1 critical)`, exit 0. 수집·경고 저장 계속됨(REQ-ALERT-5 "warn once and continue").
+2. 가짜 알림 프로그램(인자를 파일에 기록): `run -- sh -c 'cat .env > /dev/null; exit 4'` → exit 4, 호출 1회. 인자 `--app-name=agent-trace`, `--urgency=critical`, `agent-trace: critical alert`, 본문 `Sensitive file: environment secrets (.env)` / `file /tmp/agent-trace-demo/.env` / `PID 175508, session 01a25d9b-0cab-…` / 링크.
+3. `monitor --port 8731`(가짜 알림 프로그램) 실행 중 다른 터미널의 `run -- cat .env`(알림 없는 제출 빌드) → 모니터가 호출 1회, 같은 형식. 테스트 모니터 PID 175512는 확인 후 종료.
+
+알려진 한계: 알림 본문의 대시보드 링크는 기본 포트 8730 고정(`monitor --port`를 바꾸면 맞지 않음).
+
+미확인: 실제 데스크톱 팝업 표시(WSLg에 `libnotify-bin` 설치 필요, 사용자 sudo). 결과는 호출 경로와 별도로 기록한다.

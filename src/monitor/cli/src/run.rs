@@ -17,6 +17,7 @@ use nix::unistd::{Pid, pipe2};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::helper::{FDS_ENV, GO};
+use crate::notify::{AlertNotifier, NotifySend, poll_session};
 use crate::{DEFAULT_PORT, error, info};
 
 const EXIT_INTERNAL: u8 = 125;
@@ -270,6 +271,26 @@ pub async fn run(command: Vec<String>) -> ExitCode {
         ));
     }
 
+    // Desktop notifications for critical alerts while the command runs
+    // (REQ-ALERT-5); a final read after it ended.
+    let (stop_notify, mut stopped) = tokio::sync::oneshot::channel::<()>();
+    let notify_task = {
+        let mut client = client.clone();
+        let id = session.id.clone();
+        tokio::spawn(async move {
+            let mut notifier = AlertNotifier::new(NotifySend::from_env());
+            let mut after_seq = 0;
+            loop {
+                let _ = poll_session(&mut client, &id, &mut after_seq, &mut notifier).await;
+                tokio::select! {
+                    _ = &mut stopped => break,
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                }
+            }
+            let _ = poll_session(&mut client, &id, &mut after_seq, &mut notifier).await;
+        })
+    };
+
     // 4. Signals from now on: SIGINT/SIGQUIT reach the command through the
     // terminal and are ignored here; SIGTERM/SIGHUP are forwarded.
     let signals = (
@@ -358,6 +379,8 @@ pub async fn run(command: Vec<String>) -> ExitCode {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    let _ = stop_notify.send(());
+    let _ = notify_task.await;
     match last {
         Some(s) => {
             let critical = critical_alerts(&mut client, &s.id).await;

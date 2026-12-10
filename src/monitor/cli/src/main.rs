@@ -3,6 +3,7 @@
 //! `daemon start|stop` are not implemented yet (DECISION.md DEC-017).
 
 mod helper;
+mod notify;
 mod run;
 
 use std::process::ExitCode;
@@ -147,6 +148,9 @@ async fn monitor(port: u16, open: bool) -> ExitCode {
     if open && webbrowser::open(&url).is_err() {
         info("could not open a browser; open the address above");
     }
+    // Desktop notifications for critical alerts of the user's sessions
+    // (REQ-ALERT-5).
+    tokio::spawn(notify::follow_sessions(client.clone()));
     let state = server::AppState {
         socket: daemon_client::socket_path(),
         port,

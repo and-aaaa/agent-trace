@@ -1,0 +1,280 @@
+// File events, rule evaluation, and Open Files in the session registry, with
+// fake kernel records (no eBPF; see tests/privileged/file_test.cpp for the
+// real kernel).
+#include <fcntl.h>
+#include <gtest/gtest.h>
+
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "rules/rules.h"
+#include "session/registry.h"
+#include "test_support.h"
+
+namespace agenttrace {
+namespace {
+
+namespace v1 = ::agenttrace::v1;
+using session::Registry;
+using testing::exec_record;
+using testing::exit_record;
+using testing::file_close_record;
+using testing::file_open_record;
+using testing::kNsPerTick;
+
+constexpr std::uint32_t kUid = 1000;
+constexpr std::uint32_t kRootPid = 4000;
+constexpr std::uint64_t kRootStartNs = 123 * kNsPerTick;
+constexpr std::uint64_t kFile = 0xffff888012345600;
+
+constexpr std::string_view kRules = R"toml(
+[[rule]]
+id = "secret-dotenv"
+description = "Sensitive file: environment secrets (.env)"
+severity = "critical"
+event = "file_open"
+path = "**/.env"
+access = "read"
+
+[[rule]]
+id = "any-env"
+description = "Any .env open"
+severity = "info"
+event = "file_open"
+path = "**/.env"
+
+[[rule]]
+id = "ssh"
+description = "SSH"
+severity = "critical"
+event = "file_open"
+path = "~/.ssh/**"
+access = "read"
+
+[[rule]]
+id = "cat-run"
+description = "cat started"
+severity = "info"
+event = "process_exec"
+executable = "/usr/bin/cat"
+)toml";
+
+rules::RuleSet load_rules() {
+  auto set = rules::RuleSet::parse(kRules, "test.toml");
+  EXPECT_TRUE(set.has_value()) << set.error().to_string();
+  return set.has_value() ? std::move(*set) : rules::RuleSet{};
+}
+
+class RegistryFileTest : public ::testing::Test {
+ protected:
+  RegistryFileTest()
+      : rules_(load_rules()),
+        registry_(
+            kernel_, procfs_, testing::test_clock(),
+            [this](store::WriteItem item) { writes_.push_back(std::move(item)); }, &rules_) {
+    procfs_.processes[kRootPid] = {.real_uid = kUid, .start_time_ticks = 123};
+  }
+
+  std::string start() {
+    v1::StartSessionRequest r;
+    r.set_kind(v1::SESSION_KIND_RUN);
+    r.set_pid(kRootPid);
+    r.set_expected_start_time_ticks(123);
+    r.set_command_line("cat .env");
+    auto s = registry_.start_session(kUid, r);
+    EXPECT_TRUE(s.has_value());
+    registry_.on_exec(exec_record(1, kRootPid, kRootStartNs, 1000, "/usr/bin/cat",
+                                  std::string("cat\0.env\0", 9)));
+    return s.has_value() ? s->id() : std::string();
+  }
+
+  std::vector<v1::Event> events() const {
+    std::vector<v1::Event> out;
+    for (const auto& w : writes_) {
+      if (const auto* e = std::get_if<v1::Event>(&w)) {
+        out.push_back(*e);
+      }
+    }
+    return out;
+  }
+
+  v1::Session last_state() const {
+    v1::Session s;
+    for (const auto& w : writes_) {
+      if (const auto* state = std::get_if<v1::Session>(&w)) {
+        s = *state;
+      }
+    }
+    return s;
+  }
+
+  testing::FakeKernel kernel_;
+  testing::FakeProcFs procfs_;
+  std::vector<store::WriteItem> writes_;
+  rules::RuleSet rules_;
+  Registry registry_;
+};
+
+at_open_file state(std::uint64_t read_calls, std::uint64_t read_bytes) {
+  at_open_file s{};
+  s.session_id = 1;
+  s.tgid = kRootPid;
+  s.process_start_time_ns = kRootStartNs;
+  s.fd = 3;
+  s.is_regular = 1;
+  s.read.calls = read_calls;
+  s.read.requested_bytes = read_calls * 4096;
+  s.read.actual_bytes = read_bytes;
+  return s;
+}
+
+// REQ-ALERT-3: an event matching two rules carries two alerts, linked to it,
+// before it is stored; process context (executable) is matched as well.
+TEST_F(RegistryFileTest, OpenIsRecordedWithAlerts) {
+  const std::string id = start();
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2000, "/home/demo/app/.env", O_RDONLY, 3, kFile));
+  const auto e = events();
+  ASSERT_EQ(e.size(), 2U);
+  ASSERT_EQ(e[0].alerts_size(), 1);  // the exec matched cat-run
+  EXPECT_EQ(e[0].alerts(0).rule_id(), "cat-run");
+  ASSERT_TRUE(e[1].has_file_open());
+  EXPECT_EQ(e[1].file_open().path(), "/home/demo/app/.env");
+  EXPECT_EQ(e[1].file_open().result(), 0);
+  EXPECT_EQ(e[1].file_open().fd(), 3);
+  EXPECT_EQ(e[1].file_open().flags(), static_cast<std::uint32_t>(O_RDONLY));
+  ASSERT_EQ(e[1].alerts_size(), 2);
+  EXPECT_EQ(e[1].alerts(0).rule_id(), "secret-dotenv");
+  EXPECT_EQ(e[1].alerts(0).severity(), v1::SEVERITY_CRITICAL);
+  EXPECT_EQ(e[1].alerts(0).description(), "Sensitive file: environment secrets (.env)");
+  EXPECT_EQ(e[1].alerts(0).session_id(), id);
+  EXPECT_EQ(e[1].alerts(0).event_seq(), e[1].seq());
+  EXPECT_EQ(e[1].alerts(0).time_unix_ns(), e[1].time_unix_ns());
+  EXPECT_EQ(e[1].alerts(1).rule_id(), "any-env");
+  EXPECT_EQ(last_state().alert_count(), 3U);
+}
+
+TEST_F(RegistryFileTest, HomeGlobUsesTheSessionOwnersHome) {
+  start();
+  registry_.on_file_open(file_open_record(1, kRootPid, kRootStartNs, 2000,
+                                          "/home/demo/.ssh/id_ed25519", O_RDONLY, 3, kFile));
+  registry_.on_file_open(file_open_record(1, kRootPid, kRootStartNs, 2001,
+                                          "/home/other/.ssh/id_ed25519", O_RDONLY, 4, kFile + 8));
+  const auto e = events();
+  ASSERT_EQ(e.size(), 3U);
+  ASSERT_EQ(e[1].alerts_size(), 1);
+  EXPECT_EQ(e[1].alerts(0).rule_id(), "ssh");
+  EXPECT_EQ(e[2].alerts_size(), 0);
+}
+
+// A failed open: -errno, no fd, a relative best-effort path resolved against
+// the working directory; no alert (DEC-037), nothing in Open Files.
+TEST_F(RegistryFileTest, FailedOpen) {
+  const std::string id = start();
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2000, ".env", O_RDONLY, -ENOENT, 0, true));
+  const auto e = events();
+  ASSERT_EQ(e.size(), 2U);
+  EXPECT_EQ(e[1].file_open().path(), "/home/demo/project/.env");
+  EXPECT_EQ(e[1].file_open().result(), -ENOENT);
+  EXPECT_EQ(e[1].file_open().fd(), -1);
+  EXPECT_TRUE(e[1].file_open().path_best_effort());
+  EXPECT_EQ(e[1].alerts_size(), 0);
+  EXPECT_TRUE(registry_.list_open_files(id)->empty());
+}
+
+// REQ-FILE-2, REQ-FILE-4: periodic summaries while there is new activity, a
+// final one at close, and the Open Files entry from open to close.
+TEST_F(RegistryFileTest, SummariesAndOpenFiles) {
+  const std::string id = start();
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2000, "/srv/data.bin", O_RDONLY, 3, kFile));
+  auto open = registry_.list_open_files(id);
+  ASSERT_TRUE(open.has_value());
+  ASSERT_EQ(open->size(), 1U);
+  EXPECT_EQ((*open)[0].path(), "/srv/data.bin");
+  EXPECT_EQ((*open)[0].fd(), 3);
+  EXPECT_EQ((*open)[0].process().pid(), kRootPid);
+  EXPECT_EQ((*open)[0].process().start_time_ticks(), 123U);
+
+  registry_.report_io();  // no activity yet: no summary
+  kernel_.open[kFile] = state(2, 8192);
+  registry_.report_io();
+  registry_.report_io();  // unchanged: no second summary
+  kernel_.open[kFile] = state(10, 30'000);
+  registry_.on_file_close(
+      file_close_record(1, kRootPid, kRootStartNs, 3000, kFile, kernel_.open[kFile]));
+  kernel_.open.erase(kFile);
+
+  const auto e = events();
+  ASSERT_EQ(e.size(), 5U);  // exec, open, summary, final summary, close
+  ASSERT_TRUE(e[2].has_file_io());
+  EXPECT_FALSE(e[2].file_io().final());
+  EXPECT_EQ(e[2].file_io().read().calls(), 2U);
+  EXPECT_EQ(e[2].file_io().read().actual_bytes(), 8192U);
+  ASSERT_TRUE(e[3].has_file_io());
+  EXPECT_TRUE(e[3].file_io().final());
+  EXPECT_EQ(e[3].file_io().path(), "/srv/data.bin");
+  EXPECT_EQ(e[3].file_io().fd(), 3);
+  EXPECT_EQ(e[3].file_io().read().calls(), 10U);
+  EXPECT_EQ(e[3].file_io().read().requested_bytes(), 40'960U);
+  EXPECT_EQ(e[3].file_io().read().actual_bytes(), 30'000U);
+  ASSERT_TRUE(e[4].has_file_close());
+  EXPECT_EQ(e[4].file_close().path(), "/srv/data.bin");
+  EXPECT_EQ(e[4].file_close().fd(), 3);
+  EXPECT_TRUE(registry_.list_open_files(id)->empty());
+  EXPECT_FALSE(registry_.list_open_files("01890000-0000-7000-8000-00000000ffff").has_value());
+}
+
+// Handles still open when the last process exits are closed from the
+// kernel's table before the session ends.
+TEST_F(RegistryFileTest, OpenHandlesAreClosedAtSessionEnd) {
+  start();
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2000, "/srv/held.txt", O_RDONLY, 3, kFile));
+  kernel_.open[kFile] = state(1, 5);
+  registry_.on_exit(exit_record(1, kRootPid, kRootStartNs, 4000, 0));
+  const auto e = events();
+  ASSERT_EQ(e.size(), 5U);  // exec, open, exit, final summary, close
+  EXPECT_TRUE(e[2].has_process_exit());
+  ASSERT_TRUE(e[3].has_file_io());
+  EXPECT_TRUE(e[3].file_io().final());
+  EXPECT_EQ(e[3].file_io().read().actual_bytes(), 5U);
+  EXPECT_TRUE(e[4].has_file_close());
+  EXPECT_TRUE(kernel_.open.empty());
+  EXPECT_EQ(last_state().status(), v1::SESSION_STATUS_ENDED);
+  EXPECT_EQ(last_state().event_count(), 5U);
+}
+
+// A close of a handle the session never saw opened is ignored.
+TEST_F(RegistryFileTest, UnknownCloseIsIgnored) {
+  start();
+  registry_.on_file_close(file_close_record(1, kRootPid, kRootStartNs, 3000, kFile, state(0, 0)));
+  EXPECT_EQ(events().size(), 1U);
+}
+
+// Without a rule file no alerts are attached (alerts disabled).
+TEST(RegistryNoRules, NoAlerts) {
+  testing::FakeKernel kernel;
+  testing::FakeProcFs procfs;
+  procfs.processes[kRootPid] = {.real_uid = kUid, .start_time_ticks = 123};
+  std::vector<store::WriteItem> writes;
+  Registry registry(kernel, procfs, testing::test_clock(),
+                    [&](store::WriteItem item) { writes.push_back(std::move(item)); });
+  v1::StartSessionRequest r;
+  r.set_kind(v1::SESSION_KIND_RUN);
+  r.set_pid(kRootPid);
+  r.set_expected_start_time_ticks(123);
+  r.set_command_line("cat .env");
+  ASSERT_TRUE(registry.start_session(kUid, r).has_value());
+  registry.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2000, "/srv/.env", O_RDONLY, 3, kFile));
+  const auto* e = std::get_if<v1::Event>(&writes[writes.size() - 2]);
+  ASSERT_NE(e, nullptr);
+  EXPECT_TRUE(e->has_file_open());
+  EXPECT_EQ(e->alerts_size(), 0);
+}
+
+}  // namespace
+}  // namespace agenttrace

@@ -1,11 +1,14 @@
-// Owns the process BPF skeleton: load, attach, ring-buffer polling, the
-// members map (session membership), and the drops map (loss).
+// Owns the process/file BPF skeleton: load, attach, ring-buffer polling, the
+// members map (session membership), the drops map (loss), and the
+// open_files map (open handles and their I/O counters).
 #pragma once
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "common/expected.h"
 #include "kernel_abi/kernel_events.h"
@@ -22,6 +25,8 @@ class ProcessProbe final : public session::Kernel {
     std::function<void(const at_process_created&)> created;
     std::function<void(const at_process_exec&)> exec;
     std::function<void(const at_process_exit&)> exit;
+    std::function<void(const at_file_open&)> file_open;
+    std::function<void(const at_file_close&)> file_close;
   };
 
   // Opens, loads, and attaches the programs (root needed).
@@ -39,6 +44,8 @@ class ProcessProbe final : public session::Kernel {
   [[nodiscard]] std::optional<std::uint32_t> member_session(std::uint32_t tgid) override;
   void remove_session(std::uint32_t session_index) override;
   [[nodiscard]] std::uint64_t dropped(std::uint32_t session_index) override;
+  [[nodiscard]] std::vector<std::pair<std::uint64_t, at_open_file>> open_files() override;
+  [[nodiscard]] std::optional<at_open_file> take_open_file(std::uint64_t file) override;
 
  private:
   ProcessProbe() = default;

@@ -68,6 +68,8 @@ TEST(ProcessProbeTest, RunSessionRecordsTheProcessTree) {
       .created = [&](const at_process_created& r) { registry.on_created(r); },
       .exec = [&](const at_process_exec& r) { registry.on_exec(r); },
       .exit = [&](const at_process_exit& r) { registry.on_exit(r); },
+      .file_open = [&](const at_file_open& r) { registry.on_file_open(r); },
+      .file_close = [&](const at_file_close& r) { registry.on_file_close(r); },
   };
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   while (registry.is_active(session->id()) && std::chrono::steady_clock::now() < deadline) {
@@ -82,14 +84,19 @@ TEST(ProcessProbeTest, RunSessionRecordsTheProcessTree) {
   v1::Session final_state;
   for (const auto& w : writes) {
     if (const auto* e = std::get_if<v1::Event>(&w)) {
-      events.push_back(*e);
+      // File events (the dynamic loader's opens, ...) are covered by
+      // file_test.cpp; this test checks the process events.
+      if (e->has_process_created() || e->has_process_exec() || e->has_process_exit()) {
+        events.push_back(*e);
+      }
     } else {
       final_state = std::get<v1::Session>(w);
     }
   }
   ASSERT_EQ(events.size(), 5U);
-  for (std::size_t i = 0; i < events.size(); ++i) {
-    EXPECT_EQ(events[i].seq(), i + 1);
+  EXPECT_EQ(events[0].seq(), 1U);  // nothing before the command's exec
+  for (std::size_t i = 1; i < events.size(); ++i) {
+    EXPECT_GT(events[i].seq(), events[i - 1].seq());
   }
   const auto root_pid = static_cast<std::uint32_t>(child);
   // 1: the command's exec is the session's first process event (REQ-SESS-1).
@@ -117,7 +124,7 @@ TEST(ProcessProbeTest, RunSessionRecordsTheProcessTree) {
   EXPECT_EQ(events[4].process_exit().exit_code(), 3);
 
   EXPECT_EQ(final_state.status(), v1::SESSION_STATUS_ENDED);
-  EXPECT_EQ(final_state.event_count(), 5U);
+  EXPECT_GE(final_state.event_count(), 5U);
   EXPECT_EQ(final_state.lost_event_count(), 0U);
   EXPECT_FALSE(final_state.incomplete());
   EXPECT_EQ(final_state.command_line(), "sh -c '/bin/true --token=***; exit 3'");

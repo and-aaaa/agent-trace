@@ -102,6 +102,20 @@ int ProcessProbe::on_record(void* context, void* data, std::size_t size) {
       }
       break;
     }
+    case AT_EVENT_FILE_OPEN: {
+      auto record = std::make_unique<at_file_open>();
+      if (copy_record(data, size, *record) && self->handlers_->file_open) {
+        self->handlers_->file_open(*record);
+      }
+      break;
+    }
+    case AT_EVENT_FILE_CLOSE: {
+      at_file_close record{};
+      if (copy_record(data, size, record) && self->handlers_->file_close) {
+        self->handlers_->file_close(record);
+      }
+      break;
+    }
     default:
       break;
   }
@@ -172,6 +186,32 @@ std::uint64_t ProcessProbe::dropped(std::uint32_t session_index) {
     total += v;
   }
   return total;
+}
+
+std::vector<std::pair<std::uint64_t, at_open_file>> ProcessProbe::open_files() {
+  std::vector<std::pair<std::uint64_t, at_open_file>> files;
+  bpf_map* map = skeleton_->maps.open_files;
+  std::uint64_t key = 0;
+  std::uint64_t next = 0;
+  const void* previous = nullptr;
+  while (bpf_map__get_next_key(map, previous, &next, sizeof(next)) == 0) {
+    at_open_file state{};
+    if (bpf_map__lookup_elem(map, &next, sizeof(next), &state, sizeof(state), 0) == 0) {
+      files.emplace_back(next, state);
+    }
+    key = next;
+    previous = &key;
+  }
+  return files;
+}
+
+std::optional<at_open_file> ProcessProbe::take_open_file(std::uint64_t file) {
+  at_open_file state{};
+  if (bpf_map__lookup_and_delete_elem(skeleton_->maps.open_files, &file, sizeof(file), &state,
+                                      sizeof(state), 0) != 0) {
+    return std::nullopt;
+  }
+  return state;
 }
 
 }  // namespace agenttrace::probes

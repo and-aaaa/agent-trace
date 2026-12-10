@@ -14,7 +14,8 @@
 namespace agenttrace::store {
 namespace {
 
-constexpr int kSchemaVersion = 1;
+// 2: alerts.description (the rule's description when the alert was raised).
+constexpr int kSchemaVersion = 2;
 
 constexpr const char* kSchema = R"sql(
 CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL);
@@ -54,7 +55,8 @@ CREATE TABLE IF NOT EXISTS alerts(
   event_seq INTEGER NOT NULL,
   rule_id TEXT NOT NULL,
   severity INTEGER NOT NULL,
-  time_ns INTEGER NOT NULL);
+  time_ns INTEGER NOT NULL,
+  description TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS alerts_by_event ON alerts(session_id, event_seq);
 )sql";
 
@@ -127,12 +129,38 @@ v1::EventType event_type(const v1::Event& event) {
       return v1::EVENT_TYPE_PROCESS_EXEC;
     case v1::Event::kProcessExit:
       return v1::EVENT_TYPE_PROCESS_EXIT;
+    case v1::Event::kFileOpen:
+      return v1::EVENT_TYPE_FILE_OPEN;
+    case v1::Event::kFileClose:
+      return v1::EVENT_TYPE_FILE_CLOSE;
+    case v1::Event::kFileIo:
+      return v1::EVENT_TYPE_FILE_IO;
+    case v1::Event::kFileChange:
+      return v1::EVENT_TYPE_FILE_CHANGE;
     case v1::Event::kLoss:
       return v1::EVENT_TYPE_LOSS;
     case v1::Event::BODY_NOT_SET:
       break;
   }
   return v1::EVENT_TYPE_UNSPECIFIED;
+}
+
+// Path of the events that have one (path_glob filter, REQ-DASH-3).
+const std::string* event_path(const v1::Event& event) {
+  switch (event.body_case()) {
+    case v1::Event::kProcessExec:
+      return &event.process_exec().path();
+    case v1::Event::kFileOpen:
+      return &event.file_open().path();
+    case v1::Event::kFileClose:
+      return &event.file_close().path();
+    case v1::Event::kFileIo:
+      return &event.file_io().path();
+    case v1::Event::kFileChange:
+      return &event.file_change().path();
+    default:
+      return nullptr;
+  }
 }
 
 // Page token of ListSessions: "<started_at_unix_ns>.<id>" of the last session
@@ -211,12 +239,22 @@ Expected<std::unique_ptr<Store>> Store::open(const std::string& path) {
     return Unexpected(store->impl_->sql_error("cannot read schema_version"));
   }
   if (sqlite3_step(version.get()) == SQLITE_ROW) {
-    const int found = sqlite3_column_int(version.get(), 0);
+    int found = sqlite3_column_int(version.get(), 0);
+    if (found == 1) {
+      // Migration 1 -> 2.
+      if (auto result = store->exec("BEGIN IMMEDIATE; ALTER TABLE alerts ADD COLUMN description "
+                                    "TEXT NOT NULL DEFAULT ''; "
+                                    "UPDATE schema_version SET version = 2; COMMIT;");
+          !result) {
+        return Unexpected(result.error());
+      }
+      found = 2;
+    }
     if (found != kSchemaVersion) {
       return Unexpected(Error(ErrorCategory::io, "unsupported database schema version " +
                                                      std::to_string(found) + " in " + path));
     }
-  } else if (auto result = store->exec("INSERT INTO schema_version(version) VALUES (1);");
+  } else if (auto result = store->exec("INSERT INTO schema_version(version) VALUES (2);");
              !result) {
     return Unexpected(result.error());
   }
@@ -243,8 +281,12 @@ Expected<int> Store::interrupt_active(std::int64_t now_unix_ns) {
 Expected<void> Store::commit(std::span<const WriteItem> items) {
   const std::scoped_lock lock(impl_->mutex);
   Statement insert_event;
+  Statement insert_alert;
   Statement upsert_session;
-  if (insert_event.prepare(
+  if (insert_alert.prepare(impl_->db,
+                           "INSERT INTO alerts(session_id, event_seq, rule_id, severity, time_ns, "
+                           "description) VALUES (?1,?2,?3,?4,?5,?6)") != SQLITE_OK ||
+      insert_event.prepare(
           impl_->db,
           "INSERT INTO events(session_id, seq, time_ns, pid, start_time, tid, "
           "type, path, domain, payload) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,?9)") != SQLITE_OK ||
@@ -265,23 +307,15 @@ Expected<void> Store::commit(std::span<const WriteItem> items) {
     if (const auto* event = std::get_if<v1::Event>(&item)) {
       sqlite3_stmt* s = insert_event.get();
       sqlite3_reset(s);
-      v1::Event body_only;
-      switch (event->body_case()) {
-        case v1::Event::kProcessCreated:
-          *body_only.mutable_process_created() = event->process_created();
-          break;
-        case v1::Event::kProcessExec:
-          *body_only.mutable_process_exec() = event->process_exec();
-          break;
-        case v1::Event::kProcessExit:
-          *body_only.mutable_process_exit() = event->process_exit();
-          break;
-        case v1::Event::kLoss:
-          *body_only.mutable_loss() = event->loss();
-          break;
-        case v1::Event::BODY_NOT_SET:
-          break;
-      }
+      // The payload keeps the body only: header fields have columns and
+      // alerts have their own table.
+      v1::Event body_only = *event;
+      body_only.clear_session_id();
+      body_only.clear_seq();
+      body_only.clear_time_unix_ns();
+      body_only.clear_process();
+      body_only.clear_tid();
+      body_only.clear_alerts();
       const std::string payload = body_only.SerializeAsString();
       bind_text(s, 1, event->session_id());
       sqlite3_bind_int64(s, 2, static_cast<sqlite3_int64>(event->seq()));
@@ -290,13 +324,25 @@ Expected<void> Store::commit(std::span<const WriteItem> items) {
       sqlite3_bind_int64(s, 5, static_cast<sqlite3_int64>(event->process().start_time_ticks()));
       sqlite3_bind_int64(s, 6, event->tid());
       sqlite3_bind_int(s, 7, event_type(*event));
-      if (event->has_process_exec()) {
-        bind_text(s, 8, event->process_exec().path());
+      if (const std::string* path = event_path(*event); path != nullptr) {
+        bind_text(s, 8, *path);
       } else {
         sqlite3_bind_null(s, 8);
       }
       sqlite3_bind_blob(s, 9, payload.data(), static_cast<int>(payload.size()), SQLITE_TRANSIENT);
       rc = sqlite3_step(s);
+      for (int i = 0; rc == SQLITE_DONE && i < event->alerts_size(); ++i) {
+        const v1::Alert& alert = event->alerts(i);
+        sqlite3_stmt* a = insert_alert.get();
+        sqlite3_reset(a);
+        bind_text(a, 1, event->session_id());
+        sqlite3_bind_int64(a, 2, static_cast<sqlite3_int64>(event->seq()));
+        bind_text(a, 3, alert.rule_id());
+        sqlite3_bind_int(a, 4, alert.severity());
+        sqlite3_bind_int64(a, 5, alert.time_unix_ns());
+        bind_text(a, 6, alert.description());
+        rc = sqlite3_step(a);
+      }
     } else {
       const auto& session = std::get<v1::Session>(item);
       sqlite3_stmt* s = upsert_session.get();
@@ -472,6 +518,44 @@ Expected<EventPage> Store::list_events(std::string_view session_id, const v1::Ev
   if (page.events.size() > limit) {
     page.events.pop_back();
     page.has_more = true;
+  }
+  if (page.events.empty()) {
+    return page;
+  }
+  // Alerts linked to the returned events (REQ-ALERT-3), in insertion order.
+  Statement alerts;
+  if (alerts.prepare(impl_->db,
+                     "SELECT event_seq, rule_id, severity, time_ns, description FROM alerts "
+                     "WHERE session_id = ?1 AND event_seq BETWEEN ?2 AND ?3 "
+                     "ORDER BY event_seq, rowid") != SQLITE_OK) {
+    return Unexpected(impl_->sql_error("cannot prepare alert query"));
+  }
+  sqlite3_stmt* a = alerts.get();
+  bind_text(a, 1, session_id);
+  sqlite3_bind_int64(a, 2, static_cast<sqlite3_int64>(page.events.front().seq()));
+  sqlite3_bind_int64(a, 3, static_cast<sqlite3_int64>(page.events.back().seq()));
+  std::size_t next = 0;
+  while ((rc = sqlite3_step(a)) == SQLITE_ROW) {
+    const auto seq = static_cast<std::uint64_t>(sqlite3_column_int64(a, 0));
+    while (next < page.events.size() && page.events[next].seq() < seq) {
+      ++next;
+    }
+    if (next == page.events.size()) {
+      break;
+    }
+    if (page.events[next].seq() != seq) {
+      continue;  // event filtered out of this page
+    }
+    v1::Alert* alert = page.events[next].add_alerts();
+    alert->set_rule_id(column_text(a, 1));
+    alert->set_severity(static_cast<v1::Severity>(sqlite3_column_int(a, 2)));
+    alert->set_time_unix_ns(sqlite3_column_int64(a, 3));
+    alert->set_description(column_text(a, 4));
+    alert->set_session_id(std::string(session_id));
+    alert->set_event_seq(seq);
+  }
+  if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+    return Unexpected(impl_->sql_error("cannot read alerts"));
   }
   return page;
 }

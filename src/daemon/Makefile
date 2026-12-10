@@ -43,7 +43,7 @@ TEST_OUT := $(OUTPUT)/tests
 BPF_SRCS := $(wildcard src/bpf/*.bpf.c)
 COMMON_SRCS := $(wildcard lib/common/*.cpp)
 PROBES_SRCS := $(wildcard src/probes/*.cpp)
-CORE_SRCS := $(wildcard lib/enrich/*.cpp lib/store/*.cpp lib/session/*.cpp)
+CORE_SRCS := $(wildcard lib/enrich/*.cpp lib/store/*.cpp lib/session/*.cpp lib/rules/*.cpp)
 API_SRCS := $(wildcard src/api/*.cpp)
 # CON-daemon-api schema and the vendored google/rpc protos (proto/README.md).
 PROTO_FILES := agenttrace/v1/daemon.proto google/rpc/status.proto google/rpc/error_details.proto
@@ -82,8 +82,8 @@ CLANG_BPF_SYS_INCLUDES = $(shell $(CLANG) -v -E - </dev/null 2>&1 \
 GTEST_CFLAGS = $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags gtest_main))
 GTEST_LIBS = $(shell $(PKG_CONFIG) --libs gtest_main)
 BPF_LIBS = $(shell $(PKG_CONFIG) --libs libelf zlib)
-RPC_CFLAGS = $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags grpc++ protobuf sqlite3))
-RPC_LIBS = $(shell $(PKG_CONFIG) --libs grpc++ protobuf sqlite3)
+RPC_CFLAGS = $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags grpc++ protobuf sqlite3 tomlplusplus))
+RPC_LIBS = $(shell $(PKG_CONFIG) --libs grpc++ protobuf sqlite3 tomlplusplus)
 GRPC_CPP_PLUGIN ?= $(shell which grpc_cpp_plugin)
 PROTOC ?= protoc
 
@@ -184,6 +184,7 @@ $(PROBES_OBJS): $(SKELS) $(LIBBPF_OBJ)
 $(CORE_OBJS) $(API_OBJS) $(PROBES_OBJS) $(MAIN_OBJS) $(UNIT_TEST_OBJS) $(PRIV_TEST_OBJS): 	$(PROTO_HDRS)
 $(CORE_OBJS) $(API_OBJS) $(PROBES_OBJS) $(MAIN_OBJS) $(UNIT_TEST_OBJS) $(PRIV_TEST_OBJS): 	CPPFLAGS += $(RPC_CFLAGS)
 $(UNIT_TEST_OBJS) $(PRIV_TEST_OBJS): CPPFLAGS += $(GTEST_CFLAGS)
+$(UNIT_TEST_OBJS): CPPFLAGS += -DAGENT_TRACE_SOURCE_DIR=\"$(abspath .)\"
 
 $(LIBCOMMON): $(COMMON_OBJS)
 	$(call msg,AR,$@)

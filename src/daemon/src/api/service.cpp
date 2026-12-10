@@ -233,6 +233,22 @@ grpc::Status DaemonService::ListEvents(grpc::ServerContext* context,
   return grpc::Status::OK;
 }
 
+// Open Files of a live session (REQ-FILE-4, DEC-034); empty once it ended.
+grpc::Status DaemonService::ListOpenFiles(grpc::ServerContext* context,
+                                          const v1::ListOpenFilesRequest* request,
+                                          v1::ListOpenFilesResponse* response) {
+  AT_CALLER_OR_RETURN(uid, context);
+  if (auto found = owned_session(uid, request->session_id()); !found) {
+    return to_grpc_status(found.error());
+  }
+  if (auto files = registry_.list_open_files(request->session_id()); files.has_value()) {
+    for (v1::OpenFile& f : *files) {
+      *response->add_files() = std::move(f);
+    }
+  }
+  return grpc::Status::OK;
+}
+
 grpc::Status DaemonService::StreamEvents(grpc::ServerContext* context,
                                          const v1::StreamEventsRequest* request,
                                          grpc::ServerWriter<v1::Event>* writer) {

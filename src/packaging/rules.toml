@@ -1,0 +1,92 @@
+# agent-trace default rules (REQ-ALERT-4). Install:
+#   sudo install -D -m 0644 src/packaging/rules.toml /etc/agent-trace/rules.toml
+# The daemon reads /etc/agent-trace/rules.toml at start (REQ-ALERT-1/2).
+#
+# Fields: id, description, severity (info | warn | critical), event (one of
+# process_created, process_exec, process_exit, file_open, file_close, file_io,
+# file_change, tcp, udp, dns, unix_connect), and optional match fields that
+# must all match: path, executable, argv, domain, address, port, access,
+# socket_path. Globs support *, **, ? and a leading ~ (the session owner's
+# home directory).
+#
+# access (file_open only) is the mode the file was opened with:
+#   read       - opened readable (O_RDONLY or O_RDWR); the file was not
+#                necessarily read. The dashboard shows "Sensitive file read"
+#                only when a read of that handle returned data, otherwise
+#                "Sensitive file opened".
+#   write      - opened writable (O_WRONLY or O_RDWR)
+#   read_write - opened O_RDWR
+# file_open rules match successful opens only (DECISION.md DEC-037).
+
+[[rule]]
+id = "secret-ssh"
+description = "Sensitive file: SSH keys and configuration (~/.ssh)"
+severity = "critical"
+event = "file_open"
+path = "~/.ssh/**"
+access = "read"
+
+[[rule]]
+id = "secret-gnupg"
+description = "Sensitive file: GnuPG keyring (~/.gnupg)"
+severity = "critical"
+event = "file_open"
+path = "~/.gnupg/**"
+access = "read"
+
+[[rule]]
+id = "secret-aws-credentials"
+description = "Sensitive file: AWS credentials (~/.aws/credentials)"
+severity = "critical"
+event = "file_open"
+path = "~/.aws/credentials"
+access = "read"
+
+[[rule]]
+id = "secret-gcloud"
+description = "Sensitive file: Google Cloud credentials (~/.config/gcloud)"
+severity = "critical"
+event = "file_open"
+path = "~/.config/gcloud/**"
+access = "read"
+
+[[rule]]
+id = "secret-dotenv"
+description = "Sensitive file: environment secrets (.env)"
+severity = "critical"
+event = "file_open"
+path = "**/.env"
+access = "read"
+
+[[rule]]
+id = "shell-startup-bashrc"
+description = "Shell startup file opened for writing (~/.bashrc)"
+severity = "warn"
+event = "file_open"
+path = "~/.bashrc"
+access = "write"
+
+[[rule]]
+id = "shell-startup-zshrc"
+description = "Shell startup file opened for writing (~/.zshrc)"
+severity = "warn"
+event = "file_open"
+path = "~/.zshrc"
+access = "write"
+
+[[rule]]
+id = "shell-startup-profile"
+description = "Shell startup file opened for writing (~/.profile)"
+severity = "warn"
+event = "file_open"
+path = "~/.profile"
+access = "write"
+
+# Not evaluated yet: unix_connect events are not collected in this build
+# (REQ-NET-4 not implemented). The rule loads and will fire once they are.
+[[rule]]
+id = "docker-socket"
+description = "Connection to the Docker daemon socket"
+severity = "critical"
+event = "unix_connect"
+socket_path = "/var/run/docker.sock"

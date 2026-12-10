@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "session/registry.h"
@@ -55,7 +56,20 @@ class FakeKernel final : public session::Kernel {
     std::erase_if(members, [&](const auto& kv) { return kv.second == session_index; });
   }
   std::uint64_t dropped(std::uint32_t session_index) override { return drops[session_index]; }
+  std::vector<std::pair<std::uint64_t, at_open_file>> open_files() override {
+    return {open.begin(), open.end()};
+  }
+  std::optional<at_open_file> take_open_file(std::uint64_t file) override {
+    const auto it = open.find(file);
+    if (it == open.end()) {
+      return std::nullopt;
+    }
+    const at_open_file state = it->second;
+    open.erase(it);
+    return state;
+  }
 
+  std::map<std::uint64_t, at_open_file> open;  // the kernel's open_files map
   std::map<std::uint32_t, std::uint32_t> members;
   std::set<std::uint32_t> removed;
   std::map<std::uint32_t, std::uint64_t> drops;
@@ -71,6 +85,7 @@ class FakeProcFs final : public session::ProcFs {
     return it->second;
   }
   std::string cwd(std::uint32_t /*pid*/) override { return "/home/demo/project"; }
+  std::string home(std::uint32_t /*uid*/) override { return "/home/demo"; }
 
   std::map<std::uint32_t, Process> processes;
 };
@@ -128,6 +143,43 @@ inline at_process_exit exit_record(std::uint32_t session_index, std::uint32_t tg
   r.header.process_start_time_ns = start_ns;
   r.header.time_ns = time_ns;
   r.exit_status = status;
+  return r;
+}
+
+inline at_file_open file_open_record(std::uint32_t session_index, std::uint32_t tgid,
+                                     std::uint64_t start_ns, std::uint64_t time_ns,
+                                     const std::string& path, std::uint32_t flags,
+                                     std::int32_t result, std::uint64_t file,
+                                     bool best_effort = false) {
+  at_file_open r{};
+  r.header.type = AT_EVENT_FILE_OPEN;
+  r.header.session_id = session_index;
+  r.header.tgid = tgid;
+  r.header.tid = tgid;
+  r.header.process_start_time_ns = start_ns;
+  r.header.time_ns = time_ns;
+  r.result = result;
+  r.flags = flags;
+  path.copy(r.path, sizeof(r.path) - 1);
+  r.path_len = static_cast<std::uint32_t>(path.size() + 1);
+  r.path_best_effort = best_effort ? 1 : 0;
+  r.is_regular = 1;
+  r.file = file;
+  return r;
+}
+
+inline at_file_close file_close_record(std::uint32_t session_index, std::uint32_t tgid,
+                                       std::uint64_t start_ns, std::uint64_t time_ns,
+                                       std::uint64_t file, const at_open_file& state) {
+  at_file_close r{};
+  r.header.type = AT_EVENT_FILE_CLOSE;
+  r.header.session_id = session_index;
+  r.header.tgid = tgid;
+  r.header.tid = tgid;
+  r.header.process_start_time_ns = start_ns;
+  r.header.time_ns = time_ns;
+  r.file = file;
+  r.state = state;
   return r;
 }
 

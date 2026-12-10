@@ -27,6 +27,7 @@
 #include "common/log.h"
 #include "probes/exec_count_probe.h"
 #include "probes/process_probe.h"
+#include "rules/rules.h"
 #include "session/procfs.h"
 #include "session/registry.h"
 #include "store/store.h"
@@ -41,13 +42,15 @@ constexpr int kExitAlreadyRunning = 3;
 
 constexpr std::string_view kDefaultSocket = "/run/agent-trace/agent-trace.sock";
 constexpr std::string_view kDefaultDatabase = "/var/lib/agent-trace/agent-trace.db";
+constexpr std::string_view kDefaultRules = "/etc/agent-trace/rules.toml";
 constexpr std::string_view kUsage =
-    "usage: agent-traced [--version] [--socket <path>] [--db <path>]";
+    "usage: agent-traced [--version] [--socket <path>] [--db <path>] [--rules <path>]";
 
 struct Options {
   bool version = false;
   std::string socket_path{kDefaultSocket};
   std::string db_path{kDefaultDatabase};
+  std::string rules_path{kDefaultRules};
 };
 
 std::optional<Options> parse_options(std::span<char*> args) {
@@ -56,8 +59,9 @@ std::optional<Options> parse_options(std::span<char*> args) {
     const std::string_view arg(args[i]);
     if (arg == "--version" && args.size() == 2) {
       options.version = true;
-    } else if ((arg == "--socket" || arg == "--db") && i + 1 < args.size()) {
-      (arg == "--socket" ? options.socket_path : options.db_path) = args[++i];
+    } else if ((arg == "--socket" || arg == "--db" || arg == "--rules") && i + 1 < args.size()) {
+      (arg == "--socket" ? options.socket_path
+                         : (arg == "--db" ? options.db_path : options.rules_path)) = args[++i];
     } else {
       agenttrace::log_error("unknown argument '" + std::string(arg) + "'; " + std::string(kUsage));
       return std::nullopt;
@@ -128,6 +132,26 @@ int run_daemon(const Options& options) {
     return kExitAlreadyRunning;
   }
 
+  // Rules (REQ-ALERT-1/2, DECISION.md DEC-031): an invalid file stops the
+  // start with file, line, and reason; a missing file only disables alerts.
+  std::optional<agenttrace::rules::RuleSet> rules;
+  {
+    std::error_code ec;
+    if (std::filesystem::exists(options.rules_path, ec)) {
+      auto loaded = agenttrace::rules::RuleSet::load(options.rules_path);
+      if (!loaded) {
+        agenttrace::log_error("invalid rules: " + loaded.error().to_string());
+        return kExitFailure;
+      }
+      rules = std::move(*loaded);
+      agenttrace::log_info(std::to_string(rules->rules().size()) + " rule(s) loaded from " +
+                           options.rules_path);
+    } else {
+      agenttrace::log_warn("rules file " + options.rules_path +
+                           " not found; risk alerts are disabled (events are still recorded)");
+    }
+  }
+
   agenttrace::probes::set_libbpf_logging(false);
   auto probe = agenttrace::probes::ProcessProbe::load_and_attach();
   if (!probe) {
@@ -164,7 +188,8 @@ int run_daemon(const Options& options) {
   };
   agenttrace::session::Registry registry(
       **probe, procfs, clock,
-      [&writer](agenttrace::store::WriteItem item) { writer.push(std::move(item)); });
+      [&writer](agenttrace::store::WriteItem item) { writer.push(std::move(item)); },
+      rules.has_value() ? &*rules : nullptr);
 
   std::atomic<bool> stop_polling{false};
   std::thread poller([&] {
@@ -172,9 +197,13 @@ int run_daemon(const Options& options) {
         .created = [&](const at_process_created& r) { registry.on_created(r); },
         .exec = [&](const at_process_exec& r) { registry.on_exec(r); },
         .exit = [&](const at_process_exit& r) { registry.on_exit(r); },
+        .file_open = [&](const at_file_open& r) { registry.on_file_open(r); },
+        .file_close = [&](const at_file_close& r) { registry.on_file_close(r); },
     };
     constexpr std::chrono::seconds kLossInterval(2);
+    constexpr std::chrono::seconds kIoInterval(1);  // REQ-FILE-2: at least every 2 s
     auto next_loss_check = std::chrono::steady_clock::now() + kLossInterval;
+    auto next_io_report = std::chrono::steady_clock::now() + kIoInterval;
     while (!stop_polling) {
       if (auto polled = (*probe)->poll(handlers, 100); !polled) {
         agenttrace::log_error(polled.error().to_string());
@@ -182,6 +211,10 @@ int run_daemon(const Options& options) {
       if (std::chrono::steady_clock::now() >= next_loss_check) {
         registry.check_losses();
         next_loss_check += kLossInterval;
+      }
+      if (std::chrono::steady_clock::now() >= next_io_report) {
+        registry.report_io();
+        next_io_report += kIoInterval;
       }
     }
   });

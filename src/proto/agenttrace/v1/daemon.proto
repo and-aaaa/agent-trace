@@ -53,6 +53,10 @@ service DaemonService {
   // duplicate; completes with OK after the last event of an ended session.
   // Errors: NOT_OWNER, SESSION_NOT_FOUND, SLOW_CONSUMER.
   rpc StreamEvents(StreamEventsRequest) returns (stream Event);
+  // Files currently open by the live processes of an active session (empty
+  // for an ended session). Errors: NOT_OWNER, SESSION_NOT_FOUND.
+  // Added by DECISION.md DEC-034 (C-8).
+  rpc ListOpenFiles(ListOpenFilesRequest) returns (ListOpenFilesResponse);
 }
 
 message ProcessRef {
@@ -136,8 +140,12 @@ message Event {
     ProcessCreated process_created = 10;
     ProcessExec process_exec = 11;
     ProcessExit process_exit = 12;
-    // 20-23 (file) and 30-33 (network) are assigned by the contract to
-    // bodies not defined yet.
+    // File bodies: DECISION.md DEC-029 (C-6, file part).
+    FileOpen file_open = 20;
+    FileClose file_close = 21;
+    FileIoSummary file_io = 22;
+    FileChange file_change = 23;
+    // 30-33 (network) are assigned by the contract to bodies not defined yet.
     Loss loss = 40;
   }
 }
@@ -161,6 +169,52 @@ message ProcessExit {
     int32 exit_code = 1;
     int32 signal = 2;
   }
+}
+
+message FileOpen {
+  string path = 1;    // absolute
+  uint32 flags = 2;   // open(2) flags as passed
+  int32 result = 3;   // 0 or -errno
+  int32 fd = 4;       // -1 if the open failed
+  bool path_truncated = 5;
+  bool path_best_effort = 6;  // failed open: path from the syscall argument
+}
+
+message FileClose {
+  string path = 1;
+  int32 fd = 2;
+}
+
+message IoCounters {
+  uint64 calls = 1;
+  uint64 requested_bytes = 2;
+  uint64 actual_bytes = 3;
+  uint64 errors = 4;
+}
+
+// Totals since the open, per open handle of a regular file; emitted at
+// least every 2 s while I/O happens and once at close (final = true).
+message FileIoSummary {
+  string path = 1;
+  int32 fd = 2;
+  IoCounters read = 3;
+  IoCounters write = 4;
+  bool final = 5;
+}
+
+message FileChange {
+  enum Op {
+    OP_UNSPECIFIED = 0;
+    OP_CREATE = 1;
+    OP_UNLINK = 2;
+    OP_RENAME = 3;
+    OP_TRUNCATE = 4;
+  }
+  Op op = 1;
+  string path = 2;
+  string new_path = 3;  // RENAME only
+  int32 result = 4;     // 0 or -errno
+  bool is_directory = 5;
 }
 
 message Loss {
@@ -234,4 +288,21 @@ message StreamEventsRequest {
   string session_id = 1;
   EventFilter filter = 2;
   uint64 after_seq = 3;
+}
+
+// DECISION.md DEC-034 (C-8).
+message OpenFile {
+  ProcessRef process = 1;
+  int32 fd = 2;
+  string path = 3;
+  uint32 flags = 4;
+  bool existing_at_attach = 5;
+}
+
+message ListOpenFilesRequest {
+  string session_id = 1;
+}
+
+message ListOpenFilesResponse {
+  repeated OpenFile files = 1;
 }

@@ -37,6 +37,10 @@ pub fn event_type_value(name: &str) -> Option<v1::EventType> {
         "process_created" => Some(v1::EventType::ProcessCreated),
         "process_exec" => Some(v1::EventType::ProcessExec),
         "process_exit" => Some(v1::EventType::ProcessExit),
+        "file_open" => Some(v1::EventType::FileOpen),
+        "file_close" => Some(v1::EventType::FileClose),
+        "file_io" => Some(v1::EventType::FileIo),
+        "file_change" => Some(v1::EventType::FileChange),
         "loss" => Some(v1::EventType::Loss),
         _ => None,
     }
@@ -95,9 +99,44 @@ pub fn event(e: v1::Event) -> api::Event {
                 signal: None,
             },
         },
+        Some(Body::FileOpen(b)) => api::EventBody::FileOpen {
+            access: api::access_name(b.flags).to_string(),
+            path: b.path,
+            flags: b.flags,
+            result: b.result,
+            fd: b.fd,
+            path_truncated: b.path_truncated,
+            path_best_effort: b.path_best_effort,
+        },
+        Some(Body::FileClose(b)) => api::EventBody::FileClose {
+            path: b.path,
+            fd: b.fd,
+        },
+        Some(Body::FileIo(b)) => api::EventBody::FileIo {
+            path: b.path,
+            fd: b.fd,
+            read: counters(b.read.as_ref()),
+            write: counters(b.write.as_ref()),
+            final_: b.r#final,
+        },
+        Some(Body::FileChange(b)) => api::EventBody::FileChange {
+            op: match v1::file_change::Op::try_from(b.op) {
+                Ok(v1::file_change::Op::Create) => "create",
+                Ok(v1::file_change::Op::Unlink) => "unlink",
+                Ok(v1::file_change::Op::Rename) => "rename",
+                Ok(v1::file_change::Op::Truncate) => "truncate",
+                _ => "other",
+            }
+            .to_string(),
+            path: b.path,
+            new_path: b.new_path,
+            result: b.result,
+            is_directory: b.is_directory,
+        },
         Some(Body::Loss(b)) => api::EventBody::Loss { dropped: b.dropped },
         None => api::EventBody::Other,
     };
+    let alerts = e.alerts.into_iter().map(alert).collect();
     api::Event {
         process: process(e.process.as_ref()),
         session_id: e.session_id,
@@ -105,6 +144,41 @@ pub fn event(e: v1::Event) -> api::Event {
         time_unix_ns: e.time_unix_ns,
         tid: e.tid,
         body,
+        alerts,
+    }
+}
+
+fn counters(c: Option<&v1::IoCounters>) -> api::IoCounters {
+    c.map(|c| api::IoCounters {
+        calls: c.calls,
+        requested_bytes: c.requested_bytes,
+        actual_bytes: c.actual_bytes,
+        errors: c.errors,
+    })
+    .unwrap_or_default()
+}
+
+pub fn alert(a: v1::Alert) -> api::Alert {
+    let severity = match v1::Severity::try_from(a.severity) {
+        Ok(v1::Severity::Info) => "info",
+        Ok(v1::Severity::Warn) => "warn",
+        Ok(v1::Severity::Critical) => "critical",
+        _ => "other",
+    };
+    api::Alert {
+        rule_id: a.rule_id,
+        description: a.description,
+        severity: severity.to_string(),
+    }
+}
+
+pub fn open_file(f: v1::OpenFile) -> api::OpenFile {
+    api::OpenFile {
+        process: process(f.process.as_ref()),
+        fd: f.fd,
+        access: api::access_name(f.flags).to_string(),
+        path: f.path,
+        existing_at_attach: f.existing_at_attach,
     }
 }
 

@@ -1,6 +1,7 @@
-// Process events of traced sessions (FEAT-003 subset for the RUN flow):
-// creation (fork/clone of a new process), exec, and exit, with session
-// membership that follows lineage at creation time (REQ-SESS-3).
+// Process and file events of traced sessions: process creation (fork/clone
+// of a new process), exec, and exit, with session membership that follows
+// lineage at creation time (REQ-SESS-3); file open with result, per-handle
+// read/write aggregation, and last close (REQ-FILE-1, REQ-FILE-2).
 
 // clang-format off
 #include "vmlinux.h"
@@ -175,5 +176,254 @@ int BPF_PROG(on_exit, struct task_struct *task) {
   e->exit_status = (__u32)BPF_CORE_READ(task, exit_code);
   e->pad = 0;
   bpf_ringbuf_submit(e, 0);
+  return 0;
+}
+
+// --- files ------------------------------------------------------------------
+
+#define AT_S_IFMT 0170000
+#define AT_S_IFREG 0100000
+#define AT_ENAMETOOLONG 36
+#define AT_IOV_MAX_SUMMED 8
+
+// One open syscall in flight per thread: started at do_sys_openat2 entry,
+// completed by security_file_open (the struct file and its absolute path)
+// and finished at do_sys_openat2 exit (the result).
+struct pending_open {
+  __u64 filename;  // user pointer of the syscall's path argument
+  __u64 file;      // struct file address, 0 until security_file_open
+  __u32 session_id;
+  __u32 flags;
+  __u32 path_len;
+  __u8 have_file;
+  __u8 path_truncated;
+  __u8 is_regular;
+  __u8 pad;
+  char path[AT_PATH_MAX];
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 4096);
+  __type(key, __u64);  // bpf_get_current_pid_tgid()
+  __type(value, struct pending_open);
+} pending_opens SEC(".maps");
+
+// A zeroed value to create pending_opens entries from (never written).
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct pending_open);
+} zero_pending SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 65536);
+  __type(key, __u64);  // struct file address
+  __type(value, struct at_open_file);
+} open_files SEC(".maps");
+
+static __always_inline __u32 *current_member(struct bpf_pidns_info *ns) {
+  if (bpf_get_ns_current_pid_tgid(pidns_dev, pidns_ino, ns, sizeof(*ns)) != 0) {
+    return 0;
+  }
+  __u32 tgid = ns->tgid;
+  return bpf_map_lookup_elem(&members, &tgid);
+}
+
+SEC("fentry/do_sys_openat2")
+int BPF_PROG(on_open_enter, int dfd, const char *filename, struct open_how *how) {
+  struct bpf_pidns_info ns = {};
+  __u32 *session = current_member(&ns);
+  if (!session) {
+    return 0;
+  }
+  __u32 zero = 0;
+  struct pending_open *init = bpf_map_lookup_elem(&zero_pending, &zero);
+  if (!init) {
+    return 0;
+  }
+  __u64 id = bpf_get_current_pid_tgid();
+  if (bpf_map_update_elem(&pending_opens, &id, init, BPF_ANY) != 0) {
+    return 0;
+  }
+  struct pending_open *p = bpf_map_lookup_elem(&pending_opens, &id);
+  if (!p) {
+    return 0;
+  }
+  p->filename = (__u64)filename;
+  p->session_id = *session;
+  p->flags = (__u32)BPF_CORE_READ(how, flags);
+  return 0;
+}
+
+SEC("fentry/security_file_open")
+int BPF_PROG(on_file_open, struct file *file) {
+  __u64 id = bpf_get_current_pid_tgid();
+  struct pending_open *p = bpf_map_lookup_elem(&pending_opens, &id);
+  if (!p || p->have_file) {
+    return 0;
+  }
+  long n = bpf_d_path(&file->f_path, p->path, sizeof(p->path));
+  p->path_len = n > 0 ? (__u32)n : 0;
+  p->path_truncated = n == -AT_ENAMETOOLONG ? 1 : 0;
+  p->have_file = 1;
+  p->file = (__u64)file;
+  p->flags = BPF_CORE_READ(file, f_flags);
+  __u16 mode = BPF_CORE_READ(file, f_inode, i_mode);
+  p->is_regular = (mode & AT_S_IFMT) == AT_S_IFREG ? 1 : 0;
+  return 0;
+}
+
+SEC("fexit/do_sys_openat2")
+int BPF_PROG(on_open_exit, int dfd, const char *filename, struct open_how *how, long ret) {
+  __u64 id = bpf_get_current_pid_tgid();
+  struct pending_open *p = bpf_map_lookup_elem(&pending_opens, &id);
+  if (!p) {
+    return 0;
+  }
+  struct bpf_pidns_info ns = {};
+  if (bpf_get_ns_current_pid_tgid(pidns_dev, pidns_ino, &ns, sizeof(ns)) != 0) {
+    bpf_map_delete_elem(&pending_opens, &id);
+    return 0;
+  }
+  struct task_struct *task = bpf_get_current_task_btf();
+  __u64 start_ns = leader_start_time(task);
+  __u32 session_id = p->session_id;
+
+  struct at_file_open *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e) {
+    count_drop(session_id);
+    bpf_map_delete_elem(&pending_opens, &id);
+    return 0;
+  }
+  fill_header(&e->header, AT_EVENT_FILE_OPEN, session_id, ns.tgid, ns.pid, start_ns);
+  e->result = (__s32)ret;
+  e->flags = p->flags;
+  e->is_regular = p->is_regular;
+  e->pad = 0;
+  e->file = 0;
+  if (p->have_file) {
+    bpf_probe_read_kernel(e->path, sizeof(e->path), p->path);
+    e->path_len = p->path_len;
+    e->path_truncated = p->path_truncated;
+    e->path_best_effort = 0;
+  } else {
+    long n = bpf_probe_read_user_str(e->path, sizeof(e->path), (const void *)p->filename);
+    e->path_len = n > 0 ? (__u32)n : 0;
+    e->path_truncated = n == sizeof(e->path) ? 1 : 0;
+    e->path_best_effort = 1;
+  }
+  if (ret >= 0 && p->have_file) {
+    __u64 file = p->file;
+    struct at_open_file state = {};
+    state.session_id = session_id;
+    state.tgid = ns.tgid;
+    state.process_start_time_ns = start_ns;
+    state.fd = (__s32)ret;
+    state.is_regular = p->is_regular;
+    bpf_map_update_elem(&open_files, &file, &state, BPF_ANY);
+    e->file = file;
+  }
+  bpf_ringbuf_submit(e, 0);
+  bpf_map_delete_elem(&pending_opens, &id);
+  return 0;
+}
+
+// The last reference of a handle is dropped: the handle is closed for every
+// process that shared it.
+SEC("fentry/__fput")
+int BPF_PROG(on_fput, struct file *file) {
+  __u64 key = (__u64)file;
+  struct at_open_file *state = bpf_map_lookup_elem(&open_files, &key);
+  if (!state) {
+    return 0;
+  }
+  struct at_file_close *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e) {
+    count_drop(state->session_id);
+    bpf_map_delete_elem(&open_files, &key);
+    return 0;
+  }
+  fill_header(&e->header, AT_EVENT_FILE_CLOSE, state->session_id, state->tgid, state->tgid,
+              state->process_start_time_ns);
+  e->file = key;
+  e->state = *state;
+  bpf_ringbuf_submit(e, 0);
+  bpf_map_delete_elem(&open_files, &key);
+  return 0;
+}
+
+static __always_inline void count_io(struct at_io_counters *c, __u64 requested, long ret) {
+  __sync_fetch_and_add(&c->calls, 1);
+  __sync_fetch_and_add(&c->requested_bytes, requested);
+  if (ret >= 0) {
+    __sync_fetch_and_add(&c->actual_bytes, (__u64)ret);
+  } else {
+    __sync_fetch_and_add(&c->errors, 1);
+  }
+}
+
+static __always_inline struct at_open_file *regular_handle(struct file *file) {
+  __u64 key = (__u64)file;
+  struct at_open_file *state = bpf_map_lookup_elem(&open_files, &key);
+  return state && state->is_regular ? state : 0;
+}
+
+static __always_inline __u64 iov_bytes(const struct iovec *vec, unsigned long vlen) {
+  __u64 total = 0;
+  for (int i = 0; i < AT_IOV_MAX_SUMMED; i++) {
+    if (i >= vlen) {
+      break;
+    }
+    struct iovec iov = {};
+    if (bpf_probe_read_user(&iov, sizeof(iov), &vec[i]) != 0) {
+      break;
+    }
+    total += iov.iov_len;
+  }
+  return total;
+}
+
+// read, pread64 (REQ-FILE-5).
+SEC("fexit/vfs_read")
+int BPF_PROG(on_read, struct file *file, char *buf, size_t count, loff_t *pos, long ret) {
+  struct at_open_file *state = regular_handle(file);
+  if (state) {
+    count_io(&state->read, count, ret);
+  }
+  return 0;
+}
+
+// write, pwrite64.
+SEC("fexit/vfs_write")
+int BPF_PROG(on_write, struct file *file, const char *buf, size_t count, loff_t *pos, long ret) {
+  struct at_open_file *state = regular_handle(file);
+  if (state) {
+    count_io(&state->write, count, ret);
+  }
+  return 0;
+}
+
+// readv, preadv: requested bytes summed over the first 8 iovecs.
+SEC("fexit/vfs_readv")
+int BPF_PROG(on_readv, struct file *file, const struct iovec *vec, unsigned long vlen, loff_t *pos,
+             int flags, long ret) {
+  struct at_open_file *state = regular_handle(file);
+  if (state) {
+    count_io(&state->read, iov_bytes(vec, vlen), ret);
+  }
+  return 0;
+}
+
+// writev, pwritev.
+SEC("fexit/vfs_writev")
+int BPF_PROG(on_writev, struct file *file, const struct iovec *vec, unsigned long vlen, loff_t *pos,
+             int flags, long ret) {
+  struct at_open_file *state = regular_handle(file);
+  if (state) {
+    count_io(&state->write, iov_bytes(vec, vlen), ret);
+  }
   return 0;
 }

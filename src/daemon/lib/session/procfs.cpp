@@ -1,5 +1,6 @@
 #include "session/procfs.h"
 
+#include <pwd.h>
 #include <unistd.h>
 
 #include <array>
@@ -82,6 +83,17 @@ std::optional<ProcFs::Process> SystemProcFs::process(std::uint32_t pid) {
     return std::nullopt;
   }
   return Process{.real_uid = *uid, .start_time_ticks = *start};
+}
+
+std::string SystemProcFs::home(std::uint32_t uid) {
+  passwd entry{};
+  passwd* found = nullptr;
+  std::array<char, 4096> buffer{};
+  if (getpwuid_r(uid, &entry, buffer.data(), buffer.size(), &found) != 0 || found == nullptr ||
+      found->pw_dir == nullptr) {
+    return {};
+  }
+  return found->pw_dir;
 }
 
 std::string SystemProcFs::cwd(std::uint32_t pid) {

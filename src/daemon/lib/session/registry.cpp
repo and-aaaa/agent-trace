@@ -69,8 +69,13 @@ bool is_valid_session_id(std::string_view id) noexcept {
   return true;
 }
 
-Registry::Registry(Kernel& kernel, ProcFs& procfs, Clock clock, Sink sink)
-    : kernel_(kernel), procfs_(procfs), clock_(std::move(clock)), sink_(std::move(sink)) {}
+Registry::Registry(Kernel& kernel, ProcFs& procfs, Clock clock, Sink sink,
+                   const rules::RuleSet* rules)
+    : kernel_(kernel),
+      procfs_(procfs),
+      clock_(std::move(clock)),
+      sink_(std::move(sink)),
+      rules_(rules) {}
 
 std::uint64_t Registry::ticks(std::uint64_t boot_ns) const noexcept {
   return boot_ns / clock_.ns_per_tick;
@@ -127,6 +132,7 @@ ApiResult<v1::Session> Registry::start_session(std::uint32_t caller_uid,
   }
 
   const std::int64_t now = clock_.now_unix_ns();
+  const std::string owner_home = procfs_.home(caller_uid);
   const std::uint32_t index = next_index_++;
   if (auto added = kernel_.add_member(pid, index); !added) {
     return std::unexpected(
@@ -135,6 +141,7 @@ ApiResult<v1::Session> Registry::start_session(std::uint32_t caller_uid,
   }
   Active active;
   active.index = index;
+  active.owner_home = owner_home;
   v1::Session& s = active.session;
   s.set_id(new_session_id(now / 1'000'000));
   s.set_kind(request.kind());
@@ -181,9 +188,37 @@ v1::Event& Registry::begin_event(Active& active, v1::Event& event, std::uint64_t
   return event;
 }
 
+void Registry::attach_alerts(Active& active, v1::Event& event) {
+  if (rules_ == nullptr || event.has_loss()) {
+    return;
+  }
+  const ProcessKey key{.pid = event.process().pid(), .ticks = event.process().start_time_ticks()};
+  const auto context = active.contexts.find(key);
+  const rules::Context ctx{
+      .owner_home = active.owner_home,
+      .executable = context == active.contexts.end() ? std::string_view()
+                                                     : std::string_view(context->second.executable),
+      .argv = context == active.contexts.end() ? std::string_view()
+                                               : std::string_view(context->second.argv),
+  };
+  for (const rules::Rule* rule : rules_->match(event, ctx)) {
+    v1::Alert* alert = event.add_alerts();
+    alert->set_rule_id(rule->id);
+    alert->set_description(rule->description);
+    alert->set_severity(rule->severity);
+    alert->set_session_id(event.session_id());
+    alert->set_event_seq(event.seq());
+    alert->set_time_unix_ns(event.time_unix_ns());
+  }
+  active.session.set_alert_count(active.session.alert_count() +
+                                 static_cast<std::uint64_t>(event.alerts_size()));
+}
+
 void Registry::emit(Active& active, v1::Event event) {
   event.set_seq(active.next_seq++);
   active.session.set_event_count(event.seq());
+  // Every event is evaluated before storage (REQ-ALERT-3).
+  attach_alerts(active, event);
   sink_(std::move(event));
   sink_(active.session);
 }
@@ -261,7 +296,160 @@ void Registry::on_exec(const at_process_exec& record) {
   }
   exec->set_argv_truncated(record.argv_truncated != 0);
   exec->set_cwd(enrich::escape_system_string(cwd));
+  ProcessContext& context = active->contexts[ProcessKey{
+      .pid = record.header.tgid, .ticks = ticks(record.header.process_start_time_ns)}];
+  context.executable = exec->path();
+  context.argv.clear();
+  for (const std::string& arg : exec->argv()) {
+    if (!context.argv.empty()) {
+      context.argv += ' ';
+    }
+    context.argv += arg;
+  }
   emit(*active, std::move(event));
+}
+
+void Registry::on_file_open(const at_file_open& record) {
+  // path_len counts the final NUL.
+  const std::uint32_t path_len = record.path_len > 0 ? record.path_len - 1 : 0;
+  std::string path(bounded(record.path, path_len, AT_PATH_MAX));
+  if (record.path_best_effort != 0 && !path.starts_with('/')) {
+    // A failed open: the syscall argument, resolved against the working
+    // directory (best effort; a directory fd argument is not followed).
+    std::string cwd = procfs_.cwd(record.header.tgid);
+    if (!cwd.empty()) {
+      path = cwd + (cwd.ends_with('/') ? "" : "/") + path;
+    }
+  }
+  const std::scoped_lock lock(mutex_);
+  Active* active = find_by_index(record.header.session_id);
+  if (active == nullptr) {
+    return;
+  }
+  v1::Event event;
+  begin_event(*active, event, record.header.time_ns, record.header.tgid,
+              record.header.process_start_time_ns, record.header.tid);
+  v1::FileOpen* open = event.mutable_file_open();
+  open->set_path(enrich::escape_system_string(path));
+  open->set_flags(record.flags);
+  open->set_result(record.result >= 0 ? 0 : record.result);
+  open->set_fd(record.result >= 0 ? record.result : -1);
+  open->set_path_truncated(record.path_truncated != 0);
+  open->set_path_best_effort(record.path_best_effort != 0);
+  if (record.result >= 0 && record.file != 0) {
+    active->files[record.file] = OpenHandle{
+        .process = ProcessKey{.pid = record.header.tgid,
+                              .ticks = ticks(record.header.process_start_time_ns)},
+        .tid = record.header.tid,
+        .fd = record.result,
+        .path = open->path(),
+        .flags = record.flags,
+        .regular = record.is_regular != 0,
+        .read = {},
+        .write = {},
+    };
+  }
+  emit(*active, std::move(event));
+}
+
+void Registry::emit_io(Active& active, const OpenHandle& handle, const at_io_counters& read,
+                       const at_io_counters& write, bool final, std::int64_t time_unix_ns) {
+  v1::Event event;
+  event.set_session_id(active.session.id());
+  event.set_time_unix_ns(time_unix_ns);
+  event.mutable_process()->set_pid(handle.process.pid);
+  event.mutable_process()->set_start_time_ticks(handle.process.ticks);
+  event.set_tid(handle.tid);
+  v1::FileIoSummary* io = event.mutable_file_io();
+  io->set_path(handle.path);
+  io->set_fd(handle.fd);
+  for (const auto& [counters, out] :
+       {std::pair{&read, io->mutable_read()}, std::pair{&write, io->mutable_write()}}) {
+    out->set_calls(counters->calls);
+    out->set_requested_bytes(counters->requested_bytes);
+    out->set_actual_bytes(counters->actual_bytes);
+    out->set_errors(counters->errors);
+  }
+  io->set_final(final);
+  emit(active, std::move(event));
+}
+
+void Registry::emit_close(Active& active, std::uint64_t file, const at_open_file* last,
+                          std::int64_t time_unix_ns) {
+  const auto it = active.files.find(file);
+  if (it == active.files.end()) {
+    return;  // not opened in this session
+  }
+  const OpenHandle& handle = it->second;
+  if (handle.regular) {
+    // The summary at close (REQ-FILE-2): totals from the kernel if known,
+    // otherwise the last reported ones.
+    emit_io(active, handle, last != nullptr ? last->read : handle.read,
+            last != nullptr ? last->write : handle.write, true, time_unix_ns);
+  }
+  v1::Event event;
+  event.set_session_id(active.session.id());
+  event.set_time_unix_ns(time_unix_ns);
+  event.mutable_process()->set_pid(handle.process.pid);
+  event.mutable_process()->set_start_time_ticks(handle.process.ticks);
+  event.set_tid(handle.tid);
+  event.mutable_file_close()->set_path(handle.path);
+  event.mutable_file_close()->set_fd(handle.fd);
+  active.files.erase(it);
+  emit(active, std::move(event));
+}
+
+void Registry::on_file_close(const at_file_close& record) {
+  const std::scoped_lock lock(mutex_);
+  Active* active = find_by_index(record.header.session_id);
+  if (active == nullptr) {
+    return;
+  }
+  emit_close(*active, record.file, &record.state,
+             static_cast<std::int64_t>(record.header.time_ns) + clock_.boot_to_unix_ns);
+}
+
+void Registry::report_io() {
+  const auto kernel_files = kernel_.open_files();
+  const std::scoped_lock lock(mutex_);
+  const std::int64_t now = clock_.now_unix_ns();
+  for (const auto& [file, state] : kernel_files) {
+    Active* active = find_by_index(state.session_id);
+    if (active == nullptr) {
+      continue;
+    }
+    const auto it = active->files.find(file);
+    if (it == active->files.end() || !it->second.regular) {
+      continue;
+    }
+    OpenHandle& handle = it->second;
+    if (state.read.calls == handle.read.calls && state.write.calls == handle.write.calls) {
+      continue;
+    }
+    handle.read = state.read;
+    handle.write = state.write;
+    emit_io(*active, handle, state.read, state.write, false, now);
+  }
+}
+
+std::optional<std::vector<v1::OpenFile>> Registry::list_open_files(std::string_view id) const {
+  const std::scoped_lock lock(mutex_);
+  for (const auto& [index, active] : active_) {
+    if (active.session.id() != id) {
+      continue;
+    }
+    std::vector<v1::OpenFile> files;
+    for (const auto& [file, handle] : active.files) {
+      v1::OpenFile& f = files.emplace_back();
+      f.mutable_process()->set_pid(handle.process.pid);
+      f.mutable_process()->set_start_time_ticks(handle.process.ticks);
+      f.set_fd(handle.fd);
+      f.set_path(handle.path);
+      f.set_flags(handle.flags);
+    }
+    return files;
+  }
+  return std::nullopt;
 }
 
 void Registry::on_exit(const at_process_exit& record) {
@@ -292,7 +480,17 @@ void Registry::on_exit(const at_process_exit& record) {
   emit(*active, std::move(event));
   if (active->session.live_process_count() == 0) {
     // Ends when the root and every tracked descendant have exited
-    // (REQ-SESS-4). Loss counted until now is recorded first.
+    // (REQ-SESS-4). Handles still open were closed by the exits; their last
+    // close may still be in flight, so it is recorded now from the kernel's
+    // table. Loss counted until now is recorded first.
+    std::vector<std::uint64_t> open;
+    for (const auto& [file, handle] : active->files) {
+      open.push_back(file);
+    }
+    for (const std::uint64_t file : open) {
+      const auto last = kernel_.take_open_file(file);
+      emit_close(*active, file, last.has_value() ? &*last : nullptr, ended_at);
+    }
     const std::uint32_t index = active->index;
     emit_loss(*active);
     kernel_.remove_session(index);

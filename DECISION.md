@@ -79,6 +79,11 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-034 | OpenFile / ListOpenFiles (C-8) | 사용자 | 확인 대기 | 검증 대기 |
 | DEC-035 | 데스크톱 알림 구현 = `notify-send` 호출 | 사용자 | 확인 대기 | 검증 대기 |
 | DEC-036 | 일정: 13:30 기능 동결 취소, 검증된 제출본 분리 방식 | 사용자(일정) / Claude 가정(브랜치 방식) | 확인 대기 | — |
+| DEC-037 | `file_open` 규칙은 성공한 open에만 적용 | Claude 가정 | 결정 대기 | 단위 테스트 통과, 특권 테스트 작성(미실행) |
+| DEC-038 | 데몬 `--rules <path>` 옵션 | Claude 가정 | 결정 대기 | 빌드 통과 |
+| DEC-039 | 경고 근거 계산과 "opened / read" 판정 위치 | Claude 가정 | 확인 대기 | 단위 테스트 통과, 브라우저 미검증 |
+| DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
+| DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
 
 ---
 
@@ -433,8 +438,9 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Related Requirement:** REQ-ALERT-1·2·4, PRD 부록 레이아웃(`packaging/ # optional systemd unit, default rule file`), DEC-021.
 - **Issue:** `/etc/agent-trace/rules.toml`이 없을 때의 동작이 PRD에 없다. 기본 규칙 파일의 위치(`packaging/`)가 DEC-021의 `src/` 구조와 겹친다.
 - **Decision (2026-12-09):**
-  - 동작(사용자 결정): 파일이 없으면 수집은 계속하고, 시작 로그에 규칙 파일이 없어 위험 경고가 비활성화되었다고 명확히 표시한다(영문: `rules file /etc/agent-trace/rules.toml not found; risk alerts are disabled`). `agent-trace daemon status`와 대시보드 상단에도 경고 비활성 상태를 표시한다. 파일이 있는데 잘못되었으면 REQ-ALERT-2대로 시작을 멈춘다(파일·줄·이유).
+  - 동작(사용자 결정): 파일이 없으면 수집은 계속하고, 시작 로그에 규칙 파일이 없어 위험 경고가 비활성화되었다고 명확히 표시한다(영문: `rules file /etc/agent-trace/rules.toml not found; risk alerts are disabled`). 파일이 있는데 잘못되었으면 REQ-ALERT-2대로 시작을 멈춘다(파일·줄·이유).
   - README에 기본 규칙을 설치하는 sudo 명령을 적는다.
+  - 화면(Claude 가정, 2026-12-10 수정): `daemon status`와 대시보드에 "규칙 꺼짐" 상태를 실시간으로 표시하려면 DaemonStatus에 필드를 추가해야 한다(계약 변경, 승인 안 됨). 그래서 이번 빌드는 데몬 시작 로그와 README에만 표시하고, 대시보드 세션 화면에는 "경고는 rules.toml 규칙에서만 나오며, 경고 0건이 안전하다는 뜻은 아니다"라는 고정 안내(ScopeNote)를 둔다. 실시간 표시가 필요하면 사용자 결정 후 additive 필드로 추가한다.
   - 위치(Claude 가정): 기본 규칙 파일은 `src/packaging/rules.toml`(모든 소스를 `src/` 아래에 둔다는 DEC-021과 맞춤).
 - **Reason:** 사용자 결정(동작). 위치는 DEC-021과의 일관성.
 - **Impact:** 데몬 시작 순서, `src/packaging/`, README.
@@ -486,5 +492,59 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decision (2026-12-09):** 13:30 기능 동결을 취소하고 15:00 KST까지 구현·검증을 계속한다(사용자). 기능이 통과할 때마다 제출 파일·README·검증 결과를 갱신한다. 마감까지 검증하지 못한 변경은 마지막으로 검증된 제출본에 섞지 않는다. 방식(Claude 가정): 검증된 상태는 `feature/001-daemon-build-skeleton` 브랜치 커밋으로 유지하고, 새 기능은 별도 브랜치(`feature/002-file-alerts` 등)에서 작업해 검증 후에만 합친다. 남은 PRD 항목은 미구현 또는 미검증으로 기록한다.
 - **Reason:** 사용자 결정(일정·원칙).
 - **Decided by:** 사용자(일정) / Claude 가정(브랜치 방식)
+- **Status:** 확인 대기
+- **Verification:** —
+
+### DEC-037. 실패한 open과 `file_open` 규칙
+- **Related Requirement:** REQ-ALERT-1·3, REQ-FILE-1.
+- **Issue:** 없는 파일이나 권한이 없는 파일을 열려다 실패한 경우에도 경고를 낼지 PRD에 없다.
+- **Options:** (A) 성공한 open에만 적용 (B) 실패도 적용 (C) 규칙 필드로 선택.
+- **Decision:** A. 실패한 open은 이벤트로는 기록되지만(결과 `-errno`, 경로는 호출 인자 기준 best-effort) 경고는 없다.
+- **Reason:** 경고는 "실제로 무엇이 일어났는지"를 알려야 한다. 열지 못한 파일을 "민감 파일 열기"로 표시하면 사용자가 오해한다.
+- **Impact:** `src/daemon/lib/rules/rules.cpp`, 단위 테스트 `RulesMatch.AccessModes`, 특권 테스트 `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted`.
+- **Decided by:** Claude 가정
+- **Status:** 결정 대기
+- **Verification:** 단위 테스트 통과. 실제 커널 확인은 특권 테스트 실행 대기.
+
+### DEC-038. 데몬 `--rules <path>` 옵션
+- **Related Requirement:** REQ-ALERT-1(경로 `/etc/agent-trace/rules.toml`), CON-daemon-api "Daemon process interface".
+- **Issue:** 테스트와 데모에서 `/etc`를 건드리지 않고 다른 규칙 파일로 데몬을 띄울 방법이 필요하다. 기존 `--socket`, `--db`와 같은 방식이다.
+- **Decision:** `--rules <path>`를 추가한다. 기본값은 PRD대로 `/etc/agent-trace/rules.toml`.
+- **Reason:** 테스트 격리. 기본 동작은 바뀌지 않는다.
+- **Impact:** `src/daemon/src/main.cpp`, 사용법 문자열. 공개 데몬 인터페이스에 옵션 하나가 늘어난다.
+- **Decided by:** Claude 가정
+- **Status:** 결정 대기
+- **Verification:** 빌드 통과. 실행 확인 대기.
+
+### DEC-039. 경고 근거와 "Sensitive file opened / read" 판정
+- **Related Requirement:** REQ-ALERT-3, REQ-DASH-5, DEC-030(표시 문구).
+- **Issue:** 경고는 open 이벤트에 붙는다(DEC-030). "실제로 읽었는지"는 같은 핸들의 I/O 요약(FileIoSummary)을 봐야 알 수 있다. 어디서 판정할지 정해야 한다.
+- **Decision:** 모니터 서버가 세션의 저장된 이벤트에서 계산한다(`src/monitor/server/src/evidence.rs`, `GET /api/sessions/{id}/alerts`). 같은 프로세스·fd·경로의 I/O 요약 중 그 핸들이 닫히기 전 것을 본다. 읽기 실제 바이트가 0보다 크면 "Sensitive file read", 아니면 "Sensitive file opened". 근거로 프로그램(마지막 exec 경로·마스킹된 인자·PID), 시각, 파일, 열기 모드, 관측 결과, 규칙 ID와 설명을 함께 보여 준다.
+- **Reason:** 계약 변경 없이 저장된 기록만으로 판정할 수 있고, 데몬 재시작 후 재조회에도 같은 결과가 나온다.
+- **Impact / 한계:** 읽기 집계는 커널의 열린 파일(struct file) 단위다. 그래서 fd를 물려받은 자식 프로세스가 읽은 바이트도 그 핸들을 연 프로세스의 경고에 "read"로 잡힌다(읽은 프로세스가 따로 표시되지는 않는다). mmap·sendfile·splice·io_uring 읽기는 집계되지 않으므로(REQ-FILE-5) 그 경우 "opened"로 남는다.
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 모니터 단위 테스트(evidence). 실제 데몬·브라우저 확인 대기.
+
+### DEC-040. 의뢰인 목적에 대한 사용자 해석 (PRD 원문과 구분)
+- **Related Requirement:** PRD 첫 사용 시나리오(민감 파일 경고에서 시작해 해당 프로그램의 후속 행동을 확인), REQ-ALERT-3, REQ-DASH-2·5.
+- **PRD 원문:** 요구사항은 REQ/NFR 표에 있는 그대로다. 이 항목은 PRD를 바꾸지 않는다.
+- **사용자 해석 (2026-12-10, PRD 작성자에게 확인하지 않음):** 의뢰인의 핵심 목적은 AI에게 일을 맡긴 뒤 자기 컴퓨터에서 실제로 어떤 일이 있었는지 직접 확인하는 것이다. 근거는 위 첫 사용 시나리오.
+- **이 해석으로 정한 검증 기준(사용자 결정):**
+  - 경고가 뜨는 것만이 아니라, 화면에서 어떤 프로그램이 언제 어느 파일에 무엇을 했고 왜 경고가 떴는지 따라갈 수 있어야 한다.
+  - 열기만 한 경우와 실제 읽은 경우를 구분한다.
+  - 규칙이 꺼져 있거나 수집 범위 밖인 행동을 "검사 결과 문제 없음"으로 오해하지 않게 표시한다.
+  - 제출물은 PRD 작성자가 이어서 개발할 코드로 마무리한다. README만으로 빌드·실행·데모를 재현할 수 있어야 하고, 구현 현황은 검증 증거와 남은 작업을 연결한다.
+  - 새 기능 추가 요청이 아니다. 합의한 PRD 범위 안에서 우선순위와 검증·문서에만 반영한다.
+- **Impact:** 대시보드 경고 카드·ScopeNote(DEC-031, DEC-039), README, 구현 현황 문서.
+- **Decided by:** 사용자(해석과 기준)
+- **Status:** 확인 대기 (PRD 작성자 확인 전)
+- **Verification:** —
+
+### DEC-041. 로컬 lint 도구
+- **Related Requirement:** REQ-BUILD-1(CI의 lint), DEC-019.
+- **Issue:** `make lint`는 clang-tidy-19를 쓴다. WSL 작업 환경에는 clang-tidy-18만 있고, 18은 이 프로젝트의 C++23 `std::expected`를 해석하지 못해 기존 파일에서도 오류가 난다.
+- **Decision:** 로컬에서는 C++ lint를 "미검증"으로 기록한다. 도구 설치(`sudo apt install clang-tidy-19`)는 사용자 결정 사항이다. 새 코드의 cognitive-complexity 같은 지적은 CI에서 실패할 수 있다.
+- **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** —

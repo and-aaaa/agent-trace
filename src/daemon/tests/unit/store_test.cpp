@@ -1,6 +1,7 @@
 #include "store/store.h"
 
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
 #include <cstdint>
 #include <set>
@@ -224,6 +225,107 @@ TEST_F(StoreTest, InterruptActiveAndReopen) {
   auto events = (*reopened)->list_events(kSession, {}, 0, 0);
   ASSERT_TRUE(events.has_value());
   EXPECT_EQ(events->events.size(), kEvents);  // REQ-STORE-1: survives a restart
+}
+
+// REQ-ALERT-3: alerts are stored linked to their event and come back with it;
+// the file body and its path survive the round trip.
+TEST_F(StoreTest, AlertsRoundTripWithTheirEvent) {
+  v1::Event e;
+  e.set_session_id(kSession);
+  e.set_seq(kEvents + 1);
+  e.set_time_unix_ns(5000);
+  e.mutable_process()->set_pid(100);
+  e.mutable_process()->set_start_time_ticks(5);
+  e.mutable_file_open()->set_path("/srv/app/.env");
+  e.mutable_file_open()->set_flags(0);
+  e.mutable_file_open()->set_fd(3);
+  for (const char* id : {"secret-dotenv", "any-env"}) {
+    v1::Alert* a = e.add_alerts();
+    a->set_rule_id(id);
+    a->set_description(std::string("desc ") + id);
+    a->set_severity(v1::SEVERITY_CRITICAL);
+    a->set_session_id(kSession);
+    a->set_event_seq(e.seq());
+    a->set_time_unix_ns(5000);
+  }
+  std::vector<WriteItem> items;
+  items.emplace_back(e);
+  ASSERT_TRUE(store_->commit(items).has_value());
+
+  auto page = store_->list_events(kSession, {}, kEvents, 0);
+  ASSERT_TRUE(page.has_value());
+  ASSERT_EQ(page->events.size(), 1U);
+  const v1::Event& got = page->events[0];
+  ASSERT_TRUE(got.has_file_open());
+  EXPECT_EQ(got.file_open().path(), "/srv/app/.env");
+  EXPECT_EQ(got.file_open().fd(), 3);
+  ASSERT_EQ(got.alerts_size(), 2);
+  EXPECT_EQ(got.alerts(0).rule_id(), "secret-dotenv");
+  EXPECT_EQ(got.alerts(0).description(), "desc secret-dotenv");
+  EXPECT_EQ(got.alerts(0).severity(), v1::SEVERITY_CRITICAL);
+  EXPECT_EQ(got.alerts(0).session_id(), kSession);
+  EXPECT_EQ(got.alerts(0).event_seq(), kEvents + 1);
+  EXPECT_EQ(got.alerts(1).rule_id(), "any-env");
+
+  // Events without alerts have none attached; the alerts-only filter finds it.
+  auto earlier = store_->list_events(kSession, {}, 0, 0);
+  ASSERT_TRUE(earlier.has_value());
+  for (const v1::Event& other : earlier->events) {
+    if (other.seq() != kEvents + 1) {
+      EXPECT_EQ(other.alerts_size(), 0);
+    }
+  }
+  v1::EventFilter alerts_only;
+  alerts_only.set_alerts_only(true);
+  auto only = store_->list_events(kSession, alerts_only, 0, 0);
+  ASSERT_TRUE(only.has_value());
+  // Loss events are always included (ProcessFilterAndLossAlwaysIncluded).
+  ASSERT_EQ(only->events.size(), 2U);
+  EXPECT_TRUE(only->events[0].has_loss());
+  EXPECT_EQ(only->events[1].seq(), kEvents + 1);
+
+  // The path column is filled for file events (path filter).
+  v1::EventFilter by_path;
+  by_path.set_path_glob("**/.env");
+  auto by = store_->list_events(kSession, by_path, 0, 0);
+  ASSERT_TRUE(by.has_value());
+  ASSERT_EQ(by->events.size(), 2U);
+  EXPECT_TRUE(by->events[0].has_loss());
+  EXPECT_EQ(by->events[1].seq(), kEvents + 1);
+}
+
+// A schema 1 database (no alerts.description) is migrated on open.
+TEST(StoreMigration, Version1To2) {
+  testing::TempDir dir;
+  const std::string path = (dir.path() / "v1.db").string();
+  sqlite3* db = nullptr;
+  ASSERT_EQ(sqlite3_open(path.c_str(), &db), SQLITE_OK);
+  ASSERT_EQ(sqlite3_exec(db,
+                         "CREATE TABLE schema_version(version INTEGER NOT NULL);"
+                         "INSERT INTO schema_version VALUES (1);"
+                         "CREATE TABLE alerts(session_id TEXT NOT NULL, event_seq INTEGER NOT "
+                         "NULL, rule_id TEXT NOT NULL, severity INTEGER NOT NULL, time_ns INTEGER "
+                         "NOT NULL);"
+                         "INSERT INTO alerts VALUES ('s', 1, 'old', 3, 7);",
+                         nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  sqlite3_close(db);
+  auto opened = Store::open(path);
+  ASSERT_TRUE(opened.has_value()) << opened.error().to_string();
+  opened->reset();
+  ASSERT_EQ(sqlite3_open(path.c_str(), &db), SQLITE_OK);
+  sqlite3_stmt* stmt = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(db,
+                               "SELECT (SELECT version FROM schema_version), description, rule_id "
+                               "FROM alerts",
+                               -1, &stmt, nullptr),
+            SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(sqlite3_column_int(stmt, 0), 2);
+  EXPECT_STREQ(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1)), "");
+  EXPECT_STREQ(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)), "old");
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
 }
 
 }  // namespace

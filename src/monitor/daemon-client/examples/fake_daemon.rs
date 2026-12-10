@@ -163,6 +163,12 @@ impl DaemonService for Fake {
             has_more: false,
         }))
     }
+    async fn list_open_files(
+        &self,
+        _: Request<v1::ListOpenFilesRequest>,
+    ) -> Result<Response<v1::ListOpenFilesResponse>, Status> {
+        Ok(Response::new(v1::ListOpenFilesResponse::default()))
+    }
     type StreamEventsStream = tonic::codegen::BoxStream<v1::Event>;
     async fn stream_events(
         &self,

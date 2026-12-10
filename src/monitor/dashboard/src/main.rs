@@ -1,14 +1,19 @@
 //! Dashboard SPA (Dioxus web). Pages: session list (REQ-DASH-1) and session
 //! detail with a timeline that updates while the session is active and shows
 //! the stored history once it ended (REQ-DASH-2), filters (REQ-DASH-3), the
-//! loss marker (REQ-DASH-5), and light/dark themes (REQ-DASH-6).
+//! loss marker and alert highlight by severity (REQ-DASH-5), alert evidence
+//! (which program, when, which file, what it did, which rule), the Open Files
+//! view of a live session (REQ-DASH-4), and light/dark themes (REQ-DASH-6).
 //!
 //! Data comes from the local server's JSON API. Browser calls go through
 //! `document::eval`; JSON text is parsed in Rust so 64-bit values stay exact.
 
 mod format;
 
-use api_types::{ApiError, DaemonStatus, Event, EventBody, EventPage, Session, SessionList};
+use api_types::{
+    AlertEvidence, ApiError, DaemonStatus, Event, EventBody, EventPage, OpenFile, Session,
+    SessionList,
+};
 use dioxus::prelude::*;
 use serde::de::DeserializeOwned;
 
@@ -247,9 +252,10 @@ fn LossMarker(session: Session) -> Element {
 
 #[derive(Clone, PartialEq, Default)]
 struct Filter {
-    category: String, // "" | "process_exec" | "process_created" | "process_exit" | "loss"
+    category: String, // "" | a contract event type name (api_types::EVENT_TYPE_NAMES)
     pid: String,      // "" or "<pid>:<ticks>"
     path: String,
+    alerts_only: bool,
 }
 
 impl Filter {
@@ -263,6 +269,9 @@ impl Filter {
         }
         if !self.path.is_empty() {
             q += &format!("&path={}", encode(&self.path));
+        }
+        if self.alerts_only {
+            q += "&alerts_only=true";
         }
         q
     }
@@ -403,9 +412,16 @@ fn SessionPage(id: String) -> Element {
     let shown = events();
     let count = shown.len();
     let filtered = !filter().is_empty();
+    let active = matches!(session(), Some(Ok(ref s)) if s.status == "active");
     rsx! {
         p { a { href: "#/", "← All sessions" } }
         {header}
+        ScopeNote {}
+        AlertsPanel { id: id.clone() }
+        if active {
+            OpenFilesPanel { id: id.clone() }
+        }
+        h2 { "Timeline" }
         div { class: "filters",
             label { "Type "
                 select {
@@ -415,6 +431,9 @@ fn SessionPage(id: String) -> Element {
                     option { value: "process_exec", "Process exec" }
                     option { value: "process_created", "Process created" }
                     option { value: "process_exit", "Process exit" }
+                    option { value: "file_open", "File open" }
+                    option { value: "file_io", "File I/O" }
+                    option { value: "file_close", "File close" }
                     option { value: "loss", "Loss" }
                 }
             }
@@ -438,6 +457,14 @@ fn SessionPage(id: String) -> Element {
                 }
             }
             button { onclick: move |_| filter.write().path = path_input(), "Apply" }
+            label { class: "check",
+                input {
+                    r#type: "checkbox",
+                    checked: filter().alerts_only,
+                    onchange: move |e| filter.write().alerts_only = e.checked(),
+                }
+                " Only events with alerts"
+            }
             if filtered {
                 button { onclick: move |_| { path_input.set(String::new()); filter.set(Filter::default()); }, "Clear" }
             }
@@ -479,13 +506,183 @@ fn EventRow(event: Event, tz: i64) -> Element {
     } else {
         format!("{}{tid}", e.process.pid)
     };
+    let severity = top_severity(e.alerts.iter().map(|a| a.severity.as_str()));
+    let class = if severity.is_empty() {
+        class
+    } else {
+        format!("{class} alerted sev-{severity}")
+    };
     rsx! {
-        tr { class: "{class}",
+        tr { class: "{class}", id: "ev-{e.seq}",
             td { class: "num", "{e.seq}" }
             td { class: "mono", {format::time(e.time_unix_ns, tz)} }
             td { class: "mono", "{process}" }
             td { span { class: "kind", "{kind}" } }
-            td { class: "mono details", "{details}" }
+            td { class: "mono details",
+                "{details}"
+                for a in e.alerts.iter() {
+                    span { class: "alert-tag sev-{a.severity}", title: "{a.description}",
+                        "⚠ {a.severity}: {a.rule_id}"
+                    }
+                }
+            }
         }
+    }
+}
+
+/// The most severe of the given severities ("" if none).
+fn top_severity<'a>(severities: impl Iterator<Item = &'a str>) -> &'static str {
+    let mut top = "";
+    for s in severities {
+        top = match (top, s) {
+            (_, "critical") | ("critical", _) => "critical",
+            (_, "warn") | ("warn", _) => "warn",
+            (_, "info") | ("info", _) => "info",
+            _ => "other",
+        };
+    }
+    top
+}
+
+/// What this record covers, so that "no alert" is not read as "nothing
+/// happened" (collection scope of this build, and rules being optional).
+#[component]
+fn ScopeNote() -> Element {
+    rsx! {
+        details { class: "scope",
+            summary { "What this record covers — and what it does not" }
+            ul {
+                li { "Recorded: programs started and ended (exec, fork, exit), files opened and closed, and per-open-file read/write totals (read, write, pread64, pwrite64, readv, writev)." }
+                li { "Not recorded by this build: network activity, file creation, deletion, rename and truncation, and file data moved by memory mapping, sendfile, splice, or io_uring." }
+                li { "Alerts come only from the rules in /etc/agent-trace/rules.toml. If the daemon started without that file it printed \"risk alerts are disabled\", and no alerts are raised. Zero alerts does not mean nothing risky happened." }
+                li { "\"Sensitive file opened\": the file was opened in a mode that allows reading. \"Sensitive file read\": a read of that open file returned data." }
+            }
+        }
+    }
+}
+
+#[component]
+fn AlertsPanel(id: String) -> Element {
+    let tz: Signal<i64> = use_context();
+    let mut alerts = use_signal(|| None::<Result<Vec<AlertEvidence>, ApiError>>);
+    let session_id = id.clone();
+    use_future(move || {
+        let id = session_id.clone();
+        async move {
+            loop {
+                alerts.set(Some(
+                    api::<Vec<AlertEvidence>>("GET", &format!("/api/sessions/{id}/alerts")).await,
+                ));
+                let active = matches!(
+                    api::<Session>("GET", &format!("/api/sessions/{id}")).await,
+                    Ok(s) if s.status == "active"
+                );
+                if !active {
+                    break;
+                }
+                sleep_ms(LIVE_POLL_MS * 2).await;
+            }
+        }
+    });
+    let body = match alerts() {
+        None => rsx! { p { class: "muted", "Loading alerts…" } },
+        Some(Err(e)) => rsx! { p { class: "error", "Cannot load alerts: {e.message}" } },
+        Some(Ok(list)) if list.is_empty() => rsx! {
+            p { class: "muted", "No alerts in this session. See \"What this record covers\" above for what rules can and cannot see." }
+        },
+        Some(Ok(list)) => rsx! {
+            for (i, a) in list.into_iter().enumerate() {
+                AlertCard { key: "{a.event_seq}-{i}", evidence: a, tz: tz() }
+            }
+        },
+    };
+    rsx! {
+        h2 { "Alerts" }
+        div { class: "alerts", {body} }
+    }
+}
+
+#[component]
+fn AlertCard(evidence: AlertEvidence, tz: i64) -> Element {
+    let a = evidence;
+    let seq = a.event_seq;
+    let observed = format::observed(&a);
+    let access = format!(
+        "opened for {} (fd {})",
+        a.access.replace('_', " and "),
+        a.fd
+    );
+    let program = format::program(&a);
+    let when = format::date_time(a.time_unix_ns, tz);
+    let show = move |_| {
+        let _ = document::eval(&format!(
+            "const r = document.getElementById('ev-{seq}'); if (r) {{ r.scrollIntoView({{block: 'center'}}); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 1500); }}"
+        ));
+    };
+    rsx! {
+        div { class: "alert-card sev-{a.alert.severity}",
+            div { class: "alert-title",
+                span { class: "sev", "{a.alert.severity}" }
+                strong { "{a.title}" }
+                span { class: "muted", " · {when}" }
+            }
+            dl {
+                dt { "File" } dd { class: "mono", "{a.path}" }
+                if !a.access.is_empty() {
+                    dt { "Access" } dd { "{access}" }
+                }
+                dt { "Program" } dd { class: "mono", "{program}" }
+                if !observed.is_empty() {
+                    dt { "Observed" } dd { "{observed}" }
+                }
+                dt { "Why" } dd { "Rule ", span { class: "mono", "{a.alert.rule_id}" }, ": {a.alert.description}" }
+            }
+            button { class: "link", onclick: show, "Show event #{seq} in the timeline" }
+        }
+    }
+}
+
+/// Files open right now in a live session (REQ-DASH-4).
+#[component]
+fn OpenFilesPanel(id: String) -> Element {
+    let mut files = use_signal(|| None::<Result<Vec<OpenFile>, ApiError>>);
+    let session_id = id.clone();
+    use_future(move || {
+        let id = session_id.clone();
+        async move {
+            loop {
+                files.set(Some(
+                    api::<Vec<OpenFile>>("GET", &format!("/api/sessions/{id}/open-files")).await,
+                ));
+                sleep_ms(LIVE_POLL_MS).await;
+            }
+        }
+    });
+    let body = match files() {
+        None => rsx! { p { class: "muted", "Loading open files…" } },
+        Some(Err(e)) => rsx! { p { class: "error", "Cannot load open files: {e.message}" } },
+        Some(Ok(list)) if list.is_empty() => {
+            rsx! { p { class: "muted", "No files opened by this session are open now." } }
+        }
+        Some(Ok(list)) => rsx! {
+            table { class: "open-files",
+                thead { tr { th { "PID" } th { class: "num", "FD" } th { "Access" } th { "Path" } } }
+                tbody {
+                    for f in list {
+                        tr { key: "{f.process.pid}-{f.fd}-{f.path}",
+                            td { class: "mono", "{f.process.pid}" }
+                            td { class: "num", "{f.fd}" }
+                            td { "{f.access}" }
+                            td { class: "mono", "{f.path}" }
+                        }
+                    }
+                }
+            }
+        },
+    };
+    rsx! {
+        h2 { "Open files (live)" }
+        p { class: "muted small", "Files opened during this session and not yet closed; updated every second. Files opened before the session started are not listed." }
+        {body}
     }
 }

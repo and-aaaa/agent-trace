@@ -77,18 +77,20 @@ pub fn dashboard_url(session_id: &str) -> String {
     format!("http://127.0.0.1:{DEFAULT_PORT}/#/sessions/{session_id}")
 }
 
-/// The end-of-run summary lines (monitor.md "CLI output").
-pub fn summary(s: &v1::Session) -> Vec<String> {
+/// The end-of-run summary lines (monitor.md "CLI output"). `critical` is the
+/// number of critical alerts, None if it could not be read.
+pub fn summary(s: &v1::Session, critical: Option<u64>) -> Vec<String> {
     let status = server::convert::status_name(s.status);
     let loss = if s.lost_event_count == 0 && !s.incomplete {
         "none".to_string()
     } else {
         format!("{} events, incomplete", s.lost_event_count)
     };
-    // Per-severity counts are not in the contract yet (DEC-004 C-2 deferred);
-    // no alert rules exist in this build, so critical alerts are 0.
+    // Per-severity counts are not in the Session message (DEC-004 C-2
+    // deferred); they are counted from the stored alerts.
+    let critical = critical.map_or_else(|| "?".to_string(), |c| c.to_string());
     let mut lines = vec![format!(
-        "session {} {status}: {} events, {} alerts (0 critical), loss: {loss}",
+        "session {} {status}: {} events, {} alerts ({critical} critical), loss: {loss}",
         s.id, s.event_count, s.alert_count
     )];
     if s.status == v1::SessionStatus::Active as i32 && s.live_process_count > 0 {
@@ -102,6 +104,35 @@ pub fn summary(s: &v1::Session) -> Vec<String> {
 
 fn set_inheritable(fd: &OwnedFd) -> nix::Result<()> {
     fcntl(fd, FcntlArg::F_SETFD(FdFlag::empty())).map(|_| ())
+}
+
+/// Critical alerts stored for a session.
+async fn critical_alerts(client: &mut daemon_client::Client, id: &str) -> Option<u64> {
+    let mut count = 0;
+    let mut after_seq = 0;
+    loop {
+        let request = v1::ListEventsRequest {
+            session_id: id.to_string(),
+            filter: Some(v1::EventFilter {
+                alerts_only: true,
+                ..Default::default()
+            }),
+            after_seq,
+            page_size: 1000,
+        };
+        let page = client.list_events(request).await.ok()?.into_inner();
+        for e in &page.events {
+            count += e
+                .alerts
+                .iter()
+                .filter(|a| a.severity == v1::Severity::Critical as i32)
+                .count() as u64;
+        }
+        match page.events.last() {
+            Some(last) if page.has_more => after_seq = last.seq,
+            _ => return Some(count),
+        }
+    }
 }
 
 /// True when the session holds the exit event of its root process.
@@ -328,7 +359,10 @@ pub async fn run(command: Vec<String>) -> ExitCode {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     match last {
-        Some(s) => summary(&s).iter().for_each(|line| info(line)),
+        Some(s) => {
+            let critical = critical_alerts(&mut client, &s.id).await;
+            summary(&s, critical).iter().for_each(|line| info(line))
+        }
         None => info("warning: cannot read the session summary"),
     }
     ExitCode::from(code)
@@ -368,15 +402,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            summary(&s),
+            summary(&s, Some(0)),
             vec!["session abc ended: 5 events, 0 alerts (0 critical), loss: none"]
         );
+        s.alert_count = 3;
+        assert_eq!(
+            summary(&s, Some(2))[0],
+            "session abc ended: 5 events, 3 alerts (2 critical), loss: none"
+        );
+        assert_eq!(
+            summary(&s, None)[0],
+            "session abc ended: 5 events, 3 alerts (? critical), loss: none"
+        );
+        s.alert_count = 0;
         s.status = v1::SessionStatus::Active as i32;
         s.live_process_count = 2;
         s.lost_event_count = 3;
         s.incomplete = true;
         assert_eq!(
-            summary(&s),
+            summary(&s, Some(0)),
             vec![
                 "session abc active: 5 events, 0 alerts (0 critical), loss: 3 events, incomplete",
                 "2 processes still running; stop with 'agent-trace stop abc'",

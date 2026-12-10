@@ -60,6 +60,8 @@ class DaemonService final : public v1::DaemonService::Service {
                           v1::ListEventsResponse* response) override;
   grpc::Status StreamEvents(grpc::ServerContext* context, const v1::StreamEventsRequest* request,
                             grpc::ServerWriter<v1::Event>* writer) override;
+  grpc::Status ListOpenFiles(grpc::ServerContext* context, const v1::ListOpenFilesRequest* request,
+                             v1::ListOpenFilesResponse* response) override;
 
   // Ends open streams (shutdown).
   void stop_streams() { stopping_ = true; }

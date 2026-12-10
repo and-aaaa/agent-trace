@@ -23,6 +23,8 @@ enum at_event_type {
   AT_EVENT_PROCESS_CREATED = 1,
   AT_EVENT_PROCESS_EXEC = 2,
   AT_EVENT_PROCESS_EXIT = 3,
+  AT_EVENT_FILE_OPEN = 4,
+  AT_EVENT_FILE_CLOSE = 5,
 };
 
 struct at_event_header {
@@ -56,6 +58,47 @@ struct at_process_exit {
   struct at_event_header header;
   __u32 exit_status; /* task->exit_code: wait(2) status encoding */
   __u32 pad;
+};
+
+/* An open syscall (open, openat, creat, openat2) of a session member. */
+struct at_file_open {
+  struct at_event_header header;
+  __s32 result;          /* fd (>= 0) or -errno */
+  __u32 flags;           /* open(2) flags */
+  __u32 path_len;        /* bytes in path including the final NUL, 0 if unread */
+  __u8 path_truncated;   /* 1 if the path did not fit */
+  __u8 path_best_effort; /* 1: path is the syscall argument (may be relative) */
+  __u8 is_regular;       /* 1 if the opened file is a regular file */
+  __u8 pad;
+  __u64 file; /* struct file address: handle identity until close */
+  char path[AT_PATH_MAX];
+};
+
+struct at_io_counters {
+  __u64 calls;
+  __u64 requested_bytes;
+  __u64 actual_bytes;
+  __u64 errors;
+};
+
+/* Value of the open_files map, keyed by struct file address. The kernel
+ * side adds an entry for every successful open of a session member and
+ * removes it at the last close (__fput) or when user space takes it. */
+struct at_open_file {
+  __u32 session_id;
+  __u32 tgid;
+  __u64 process_start_time_ns;
+  __s32 fd;
+  __u32 is_regular;
+  struct at_io_counters read;
+  struct at_io_counters write;
+};
+
+/* Last close of a handle opened by a session member (__fput). */
+struct at_file_close {
+  struct at_event_header header; /* tgid/start time: the process that opened it */
+  __u64 file;
+  struct at_open_file state;
 };
 
 #endif /* AGENTTRACE_KERNEL_ABI_KERNEL_EVENTS_H */

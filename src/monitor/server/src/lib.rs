@@ -4,6 +4,7 @@
 //! (NFR-PRIV-2, PRD 10.4).
 
 pub mod convert;
+pub mod evidence;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -100,6 +101,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sessions/{id}", get(get_session))
         .route("/api/sessions/{id}/stop", post(stop_session))
         .route("/api/sessions/{id}/events", get(list_events))
+        .route("/api/sessions/{id}/alerts", get(list_alerts))
+        .route("/api/sessions/{id}/open-files", get(list_open_files))
         .fallback(get(static_asset))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -285,6 +288,53 @@ async fn list_events(
         events: reply.events.into_iter().map(convert::event).collect(),
         has_more: reply.has_more,
     }))
+}
+
+/// Every alert of a session with its evidence (evidence.rs).
+async fn list_alerts(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> HttpResult<Vec<api::AlertEvidence>> {
+    let mut c = client(&state).await?;
+    let mut events = Vec::new();
+    let mut after_seq = 0;
+    loop {
+        let reply = c
+            .list_events(v1::ListEventsRequest {
+                session_id: id.clone(),
+                filter: None,
+                after_seq,
+                page_size: 1000,
+            })
+            .await
+            .map_err(|s| HttpError::from_status(&s))?
+            .into_inner();
+        if let Some(last) = reply.events.last() {
+            after_seq = last.seq;
+        }
+        let done = !reply.has_more || reply.events.is_empty();
+        events.extend(reply.events.into_iter().map(convert::event));
+        if done {
+            break;
+        }
+    }
+    Ok(Json(evidence::alert_evidence(&events)))
+}
+
+/// Files open in a live session (REQ-FILE-4, REQ-DASH-4); empty once ended.
+async fn list_open_files(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> HttpResult<Vec<api::OpenFile>> {
+    let mut c = client(&state).await?;
+    let reply = c
+        .list_open_files(v1::ListOpenFilesRequest { session_id: id })
+        .await
+        .map_err(|s| HttpError::from_status(&s))?
+        .into_inner();
+    Ok(Json(
+        reply.files.into_iter().map(convert::open_file).collect(),
+    ))
 }
 
 async fn static_asset(uri: axum::http::Uri) -> Response {

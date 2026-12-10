@@ -57,6 +57,8 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
    - 타임라인의 `/bin/true` 줄에는 인자가 `--token=***`로 가려져 있다.
    - 데몬을 Ctrl+C로 끄고 2번으로 다시 켠 뒤 같은 주소를 새로고침해도 같은 기록이 보인다.
 
+critical 경고가 생기면 `run`과 `monitor`가 데스크톱 알림(`notify-send`, 패키지 `libnotify-bin`)을 띄우려고 한다. 알림을 띄울 수 없는 환경(WSL 포함)에서는 `warning: desktop notifications are unavailable (…)` 한 줄을 출력하고 그대로 계속한다. 이 경고는 정상이며 기록과 대시보드 경고에는 영향이 없다.
+
 화면 위쪽 "What this record covers — and what it does not"에 이 빌드가 기록하지 않는 것(네트워크, 파일 생성·삭제 등)이 적혀 있다. **경고가 0건이라고 위험한 일이 없었다는 뜻은 아니다.** 규칙 파일 없이 데몬을 켜면 시작할 때 `risk alerts are disabled`가 출력되고 경고가 만들어지지 않는다.
 
 ## 이벤트 한 건이 화면에 뜨기까지
@@ -138,7 +140,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; `/etc/agent-trace/rules.toml` default path not exercised (tests used `--rules`, DEC-038) |
 | REQ-ALERT-3 evaluated before storage, stored with the event | verified | real `run` sessions: alerts stored, shown, and shown again after restart; two-rule case unit-tested |
 | REQ-ALERT-4 default rules | file rules verified for `.env`; others unit-tested | `RulesDefault.PackagedRulesParse`; `docker.sock` rule loads but cannot fire (unix_connect not collected) |
-| REQ-ALERT-5 desktop notifications | not implemented | DEC-035 (`notify-send`) decided |
+| REQ-ALERT-5 desktop notifications | call path verified; popup not shown on WSL | `run` and `monitor` call `notify-send` once per critical alert; without a notification service they print one warning and continue (DEV_LOG 2026-12-10). WSLg has no `org.freedesktop.Notifications` service, so no popup appears there; check on a Linux desktop. Dashboard link in the notification assumes port 8730 |
 | REQ-DASH-1/2/3 list, timeline, filters | verified (list, timeline); filters unit-tested | filter controls and dark theme not checked in a browser |
 | REQ-DASH-4 Open Files view | built, not checked in a browser | |
 | REQ-DASH-5 severity highlight, loss marker | alert highlight verified (critical, warn) | loss marker only unit/visual with fake data |
@@ -150,9 +152,9 @@ apart; out-of-scope actions not mistaken for "clean").
 | CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
 | `make lint-daemon` | not passing locally | needs clang-tidy-19, not installed (DEC-006, DEC-041) |
 
-Where to continue (suggested order): REQ-ALERT-5 notifications
-(`src/monitor/cli/src/`), REQ-FILE-3 change events (`process.bpf.c` +
-`registry.cpp`), REQ-NET, WATCH. Open decisions waiting for the PRD author or
+Where to continue (suggested order): REQ-FILE-3 change events
+(`process.bpf.c` + `registry.cpp`), REQ-NET, WATCH, then a desktop check of
+notifications. Open decisions waiting for the PRD author or
 the user are marked "결정 대기" in `DECISION.md`.
 
 Git: the branch `feature/001-daemon-build-skeleton` is the submission. The local

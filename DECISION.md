@@ -80,12 +80,13 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-035 | 데스크톱 알림 구현 = `notify-send` 호출 | 사용자 | 확인 대기 | 검증 대기 |
 | DEC-036 | 일정: 13:30 기능 동결 취소, 검증된 제출본 분리 방식 | 사용자(일정) / Claude 가정(브랜치 방식) | 확인 대기 | — |
 | DEC-037 | `file_open` 규칙은 성공한 open에만 적용 | Claude 가정 | 결정 대기 | 단위·특권 테스트 통과 |
-| DEC-038 | 데몬 `--rules <path>` 옵션 | Claude 가정 | 결정 대기 | 실제 데몬 시작 확인 |
+| DEC-038 | 데몬 `--rules <path>` 옵션 | 사용자 승인(2026-12-10) | 확정 | 실제 데몬 시작 확인 |
 | DEC-039 | 경고 근거 계산과 "opened / read" 판정 위치 | Claude 가정 | 확인 대기 | 실제 데몬·브라우저 확인(2026-12-10) |
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
 | DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
-| DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND` | Claude 가정 | 확인 대기 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
+| DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND`, run 세션은 run만 알림 | 사용자 승인(2026-12-10) | 확정 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
 | DEC-043 | 파일 변경 경로 절대화(호출 시점 cwd, 추정 금지), 생성 판정, truncate 훅 위치 | 사용자(추정 금지·구분 기준) + Claude 가정 | 확인 대기 | 작업본 특권 7/7, 브라우저 두 폴더 구분 |
+| DEC-044 | 경고 제목: `secret-` 기본 규칙은 "Sensitive file …", 그 밖은 "File access alert" | 사용자 + Claude 가정 | 확정(임시) | 단위 테스트 |
 
 ---
 
@@ -514,8 +515,8 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decision:** `--rules <path>`를 추가한다. 기본값은 PRD대로 `/etc/agent-trace/rules.toml`.
 - **Reason:** 테스트 격리. 기본 동작은 바뀌지 않는다.
 - **Impact:** `src/daemon/src/main.cpp`, 사용법 문자열. 공개 데몬 인터페이스에 옵션 하나가 늘어난다.
-- **Decided by:** Claude 가정
-- **Status:** 결정 대기
+- **Decided by:** Claude 가정 → 사용자 승인(2026-12-10)
+- **Status:** 확정
 - **Verification:** 일반 권한에서 잘못된/없는/기본 규칙 파일 처리 확인. 사용자가 `--rules src/packaging/rules.toml`로 실제 데몬 시작(2026-12-10).
 
 ### DEC-039. 경고 근거와 "Sensitive file opened / read" 판정
@@ -554,11 +555,11 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 ### DEC-042. 알림 동작 세부와 `AGENT_TRACE_NOTIFY_SEND`
 - **Related Requirement:** REQ-ALERT-5, DEC-035.
 - **Issue:** 알림을 언제 어떻게 보내는지(대상 경고, 실패 시 재시도, 이미 있던 경고)와, 데스크톱 없이 호출 경로를 시험하는 방법이 PRD에 없다.
-- **Decision (Claude 가정):** critical 경고마다 1회 호출. 첫 실패 후 경고 1줄을 출력하고 그 프로세스에서는 더 호출하지 않는다. `monitor`는 시작 전에 저장된 경고를 다시 알리지 않는다. 테스트용으로 `AGENT_TRACE_NOTIFY_SEND` 환경 변수가 호출할 프로그램을 바꾼다(인자는 notify-send와 같음).
+- **Decision:** critical 경고마다 1회 호출. `agent-trace run` 세션은 그 run 프로세스만 알리고, `monitor`는 run 세션을 알리지 않는다(같은 경고로 두 번 뜨지 않게, 2026-12-10 추가). 첫 실패 후 경고 1줄을 출력하고 그 프로세스에서는 더 호출하지 않는다. `monitor`는 시작 전에 저장된 경고를 다시 알리지 않는다. 테스트용으로 `AGENT_TRACE_NOTIFY_SEND` 환경 변수가 호출할 프로그램을 바꾼다(인자는 notify-send와 같음).
 - **Reason:** 알림이 안 되는 환경에서 매 경고마다 실패 메시지가 쌓이지 않게 하고, 데스크톱 없이도 호출 내용을 확인하기 위해.
 - **Impact:** `src/monitor/cli/src/notify.rs`, `run.rs`, `main.rs`. 문서화되지 않은 환경 변수 하나.
-- **Decided by:** Claude 가정
-- **Status:** 확인 대기
+- **Decided by:** Claude 가정 → 사용자 승인(2026-12-10, 현재 방식으로 진행)
+- **Status:** 확정
 - **Verification:** 실제 데몬으로 실패 경고·호출 인자·monitor 경로 확인(DEV_LOG 2026-12-10). 실제 팝업: WSLg 세션 버스에 `org.freedesktop.Notifications`가 없어 notify-send 단독으로도 exit 1(ServiceUnknown). 실환경 검증 대기.
 
 ### DEC-043. 파일 변경 경로와 생성 판정
@@ -570,3 +571,12 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Status:** 확인 대기
 - **Verification:** 작업본 특권 테스트 7/7(`41ae4ed`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished` 포함). 실제 데몬 `41ae4ed` + 브라우저: `sh -c 'cd project-a && rm target.txt && cd ../project-b && rm target.txt'` → `unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `…/project-b/target.txt` 두 줄(DEV_LOG 2026-12-10). "relative path only" 표시는 단위 테스트로만 확인(실제 데몬에서 cwd를 못 읽는 상황은 재현하지 않음).
 
+### DEC-044. 경고 카드 제목: 기본 제공 비밀 파일 규칙과 그 밖의 규칙
+- **Related Requirement:** REQ-ALERT-3(경고 표시), DEC-030, DEC-040.
+- **Issue:** `file_open` 경고 카드 제목이 규칙과 상관없이 "Sensitive file read/opened"라서, `demo-notes` 같은 일반 규칙도 민감 파일처럼 보였다.
+- **Decision:** 기본 제공 비밀 파일 규칙(`src/packaging/rules.toml`의 `secret-…`)은 기존 제목을 유지하고, 그 밖의 규칙은 "File access alert"로 표시한다. 카드의 Why 줄에 규칙 id와 규칙 `description`, Observed 줄에 실제 읽음 여부가 나온다. `secret-` 접두사는 기본 제공 규칙의 문구만 정하는 임시 방식이며, 사용자 규칙의 일치·경고 생성에는 아무 영향이 없다(README에 명시).
+- **Reason:** 일반 규칙을 민감 파일로 오해하지 않게.
+- **Impact:** `src/monitor/server/src/evidence.rs`, README "테스트 규칙 추가 예시".
+- **Decided by:** 사용자(중립 제목, 임시 방식 허용) + Claude 가정(접두사 기준)
+- **Status:** 확정(임시)
+- **Verification:** 단위 테스트 `user_rules_get_a_neutral_title`. 브라우저: 검증 대기.

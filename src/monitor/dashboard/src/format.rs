@@ -113,7 +113,11 @@ pub fn describe(body: &EventBody) -> (&'static str, String) {
             path_best_effort,
             ..
         } => {
-            let mut text = format!("{path}{}", if *path_truncated { "…" } else { "" });
+            let mut text = format!(
+                "{}{}",
+                change_path(path),
+                if *path_truncated { "…" } else { "" }
+            );
             if *result == 0 {
                 text.push_str(&format!("  ({}, fd {fd})", access_label(access)));
             } else {
@@ -161,7 +165,7 @@ pub fn describe(body: &EventBody) -> (&'static str, String) {
     }
 }
 
-/// A change path that is not absolute was recorded without the directory it
+/// A file path that is not absolute was recorded without the directory it
 /// was relative to: it is shown as such rather than joined with a guess.
 fn change_path(path: &str) -> String {
     if path.starts_with('/') {
@@ -178,7 +182,7 @@ pub fn change_text(op: &str, path: &str, new_path: &str, result: i32) -> String 
         format!("{op} {} → {}", change_path(path), change_path(new_path))
     };
     if result != 0 {
-        text.push_str(&format!("  failed ({result})"));
+        text.push_str(&format!("  failed: {}", errno_name(-result)));
     }
     text
 }
@@ -195,6 +199,9 @@ fn access_label(access: &str) -> &'static str {
 fn errno_name(errno: i32) -> String {
     match errno {
         1 => "EPERM (operation not permitted)".into(),
+        30 => "EROFS (read-only file system)".into(),
+        36 => "ENAMETOOLONG (name too long)".into(),
+        40 => "ELOOP (too many symbolic links)".into(),
         2 => "ENOENT (no such file)".into(),
         13 => "EACCES (permission denied)".into(),
         17 => "EEXIST (already exists)".into(),
@@ -272,11 +279,34 @@ mod tests {
         );
         assert_eq!(
             change_text("unlink", "target.txt", "", -2),
-            "unlink target.txt (relative path only; base directory unknown)  failed (-2)"
+            "unlink target.txt (relative path only; base directory unknown)  failed: ENOENT (no such file)"
         );
         assert_eq!(
             change_text("rename", "/tmp/a", "b", 0),
             "rename /tmp/a → b (relative path only; base directory unknown)"
+        );
+    }
+
+    #[test]
+    fn failed_opens_show_the_reason_and_unknown_base() {
+        let open = |path: &str, result: i32| EventBody::FileOpen {
+            path: path.into(),
+            flags: 0,
+            access: "read".into(),
+            result,
+            fd: -1,
+            path_truncated: false,
+            path_best_effort: true,
+        };
+        let (_, a) = describe(&open("/srv/a/missing.txt", -2));
+        assert_eq!(
+            a,
+            "/srv/a/missing.txt  failed: ENOENT (no such file) (path from the call's argument)"
+        );
+        let (_, b) = describe(&open("locked.txt", -13));
+        assert_eq!(
+            b,
+            "locked.txt (relative path only; base directory unknown)  failed: EACCES (permission denied) (path from the call's argument)"
         );
     }
 

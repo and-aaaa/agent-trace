@@ -3,8 +3,12 @@
 //! the session's stored events.
 //!
 //! A `file_open` alert means the file was opened in a mode the rule names
-//! (rules.toml `access`). It is titled "Sensitive file read" only when a read
-//! of that handle returned data; otherwise "Sensitive file opened".
+//! (rules.toml `access`). For the shipped secret rules (rule id `secret-…`)
+//! it is titled "Sensitive file read" only when a read of that handle
+//! returned data, otherwise "Sensitive file opened". Any other rule gets the
+//! neutral "File access alert"; the card shows the rule's own description and
+//! what was observed. The `secret-` prefix only picks this wording for the
+//! shipped rules (DEC-044): a user rule needs no prefix to match or alert.
 
 use std::collections::HashMap;
 
@@ -12,6 +16,12 @@ use api_types::{AlertEvidence, Event, EventBody, IoCounters, Observed, ProcessRe
 
 pub const TITLE_READ: &str = "Sensitive file read";
 pub const TITLE_OPENED: &str = "Sensitive file opened";
+pub const TITLE_FILE_ALERT: &str = "File access alert";
+
+/// Shipped secret rules (src/packaging/rules.toml) are named `secret-…`.
+fn is_secret_rule(rule_id: &str) -> bool {
+    rule_id.starts_with("secret-")
+}
 
 type Key = (u32, u64);
 
@@ -52,9 +62,10 @@ pub fn alert_evidence(events: &[Event]) -> Vec<AlertEvidence> {
         };
         for alert in &e.alerts {
             let title = match observed {
+                Observed::NotApplicable => alert.description.clone(),
+                _ if !is_secret_rule(&alert.rule_id) => TITLE_FILE_ALERT.to_string(),
                 Observed::Read => TITLE_READ.to_string(),
                 Observed::OpenedNotRead | Observed::OpenNoReadYet => TITLE_OPENED.to_string(),
-                Observed::NotApplicable => alert.description.clone(),
             };
             out.push(AlertEvidence {
                 alert: alert.clone(),
@@ -210,6 +221,27 @@ mod tests {
             },
             vec![],
         )
+    }
+
+    #[test]
+    fn user_rules_get_a_neutral_title() {
+        let mut opened = open(2, 10, 3);
+        opened.alerts = vec![Alert {
+            rule_id: "demo-notes".into(),
+            description: "Test rule: demo notes file read".into(),
+            severity: "warn".into(),
+        }];
+        let events = vec![
+            exec(1, 10, "/usr/bin/cat"),
+            opened,
+            io(3, 10, 3, 35, true),
+            close(4, 10, 3),
+        ];
+        let ev = alert_evidence(&events);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].title, TITLE_FILE_ALERT);
+        assert_eq!(ev[0].observed, Observed::Read);
+        assert_eq!(ev[0].alert.description, "Test rule: demo notes file read");
     }
 
     #[test]

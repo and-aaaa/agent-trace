@@ -195,6 +195,12 @@ pub async fn follow_sessions(mut client: daemon_client::Client) {
                 if done.contains(&s.id) {
                     continue;
                 }
+                // A run session is notified by its own `agent-trace run`;
+                // notifying it here too would show each alert twice.
+                if s.kind == v1::SessionKind::Run as i32 {
+                    done.insert(s.id.clone());
+                    continue;
+                }
                 let active = s.status == v1::SessionStatus::Active as i32;
                 if first {
                     // Existing sessions: only alerts from now on.

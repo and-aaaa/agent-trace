@@ -113,7 +113,7 @@ critical 경고가 생기면 `run`과 `monitor`가 데스크톱 알림(`notify-s
    ```
    마지막 줄이 `… 1 alerts (0 critical) …`(warn은 critical이 아니다)이고, 상세 화면 Alerts에 주황색 카드가 생긴다. 규칙 `demo-notes`, 프로그램 `/usr/bin/cat`, 35 bytes를 읽었다고 나온다.
 
-참고: 화면 제목은 `file_open` 규칙이면 모두 "Sensitive file opened/read"로 나온다(DEC-030).
+참고: 카드 제목은 기본 제공 비밀 파일 규칙(rule id가 `secret-`로 시작)이면 "Sensitive file read/opened", 그 밖의 규칙이면 "File access alert"이다. 카드의 Why 줄에 규칙 id와 그 규칙의 `description`이 그대로 나오고, Observed 줄에 실제로 읽었는지가 나온다. `secret-` 접두사는 기본 제공 규칙의 화면 문구만 정한다 — 직접 만드는 규칙은 아무 id나 써도 똑같이 일치하고 경고가 만들어진다(DEC-044).
 
 ---
 

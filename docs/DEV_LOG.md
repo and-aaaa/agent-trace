@@ -641,3 +641,10 @@ Claude(일반 권한, 모니터 `.wt/alerts` 빌드 8730, 이전 `.wt/final` 모
 - 세션 `01a25e67-bbf9-7046-bad7-6a755a86b14b` `sh -c 'exec 3< notes.txt; sleep 20; exec 3<&-; sleep 45'`. 14:23:09 `/proc`: sh·sleep 모두 fd 3 → notes.txt, sleep 매핑(libc·locale) 17줄. 브라우저: Open Files에 `324582 3 read /tmp/agent-trace-demo/notes.txt` 한 줄만(라이브러리·로케일 없음). 14:23:41 `/proc`: fd 3 없음, 매핑 17줄 그대로. 브라우저: "No files opened by this session are open now."
   (첫 시도 `01a25e66-2eb8-…`: 열린 동안 notes.txt 한 줄만 확인, 닫힌 뒤 확인 전에 세션이 끝나 다시 실행.)
 - 기존 기능 재확인: `.env` 세션 `01a25e68-8bf1-7765-9ed7-172291b73183` 1 alert(critical), 브라우저 "Sensitive file read" `secret-dotenv` 31 bytes(이 데몬은 `/etc` 기본 9개만 읽어 demo-notes 없음). 두 폴더 삭제 `01a25e68-8cbb-7edf-9ddb-d868d5e7c9a5`: unlink project-a/target.txt, project-b/target.txt(브라우저에서도 두 줄). 실패한 열기·생성 `01a25e68-8d3e-7bc5-b30b-c0e2dac6ec79`: 두 폴더 각각 missing -2, locked -13, nodir/new.txt -2 + create -2.
+
+## 2026-12-10 — 제출 후보 보존, 전달본 재현, `stop` 실제 검증
+
+- 제출 후보 `1a408fd`를 `verified/candidate-1a408fd`로 보존. DEC-045 사용자 승인(README 한계 유지 조건), README Open Files 범위 정리 → `a2117c9`.
+- 전달본: `git clone --branch feature/001-daemon-build-skeleton ~/agent-trace ~/agent-trace-submission`(`a2117c9`), README 1단계 그대로 `git submodule update --init --recursive`(GitHub에서 받음) exit 0 — libbpf v1.8.0, bpftool v7.8.1, bpftool/libbpf v1.8.0. `make` 0, `make build-tests` 0, `make test` 0(데몬 62, 모니터 26), `make lint-monitor` 0, `fmt-check` 0. `agent-traced a2117c9`(dirty 없음), 빌드 전후 `git status` 0줄. PRD PDF는 포함되지 않음(커밋 제외 유지).
+- `stop`(REQ-SESS-4, 데몬 `7594263` = `1a408fd` 코드): `/tmp/agent-trace-stop`에서 `setsid nohup … run -- sh -c 'i=0; while [ $i -lt 20 ]; do …echo $i > tick; cat notes.txt…; sleep 1; done; exit 7'`. 14:32:50 tick=5에서 `agent-trace stop 01a25e70-9515-7e99-9098-57191aa82648` → exit 0. API: status `stopped`, `ended_at` 14:32:50, `event_count` 682. 명령은 계속 실행되어 tick=20까지 진행 후 종료, `run` 출력 `stopped: 682 events …`, `run exit=7`. 30초 뒤에도 event_count 682. 두 번째 `stop`도 exit 0. 브라우저: `stopped`, ended 14:32:50, 682 events.
+  첫 시도(`01a25e6f-…`)는 검증 스크립트가 끝날 때 WSL이 백그라운드 명령을 함께 끝내 tick 12에서 멈췄다 — 테스트 구성 문제로 판단하고 `setsid`로 다시 실행.

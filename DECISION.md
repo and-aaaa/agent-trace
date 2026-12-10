@@ -85,8 +85,8 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
 | DEC-041 | 로컬 lint 도구(clang-tidy-19) | 사용자(설치) | 실행함, 실패 | `make lint-daemon` exit 2, 47건 미해결 |
 | DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND`, run 세션은 run만 알림 | 사용자 승인(2026-12-10) | 확정 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
-| DEC-043 | 파일 변경 경로 절대화(호출 시점 cwd, 추정 금지), 생성 판정, truncate 훅 위치 | 사용자(추정 금지·구분 기준) + Claude 가정 | 확인 대기 | 작업본 특권 7/7, 브라우저 두 폴더 구분 |
-| DEC-044 | 경고 제목: `secret-` 기본 규칙은 "Sensitive file …", 그 밖은 "File access alert" | 사용자 + Claude 가정 | 확정(임시) | 단위 테스트, 브라우저(.env는 Sensitive file read, demo-notes는 File access alert) |
+| DEC-043 | 파일 경로 절대화(호출 시점 cwd), 기준 폴더 모르면 추정하지 않음, 생성 판정, truncate 훅 위치 | 사용자 결정(추정 금지) + Claude 가정(구현 방식) | 확정 | 특권 8/8, 브라우저 두 폴더 구분, dir-fd 경로 표시 |
+| DEC-044 | 경고 제목: `secret-` 접두사로 제목 선택 — 기본 규칙은 "Sensitive file …", 그 밖은 "File access alert" | 사용자 결정(임시 방식) | 확정(임시) | 단위 테스트, 브라우저(.env는 Sensitive file read, demo-notes는 File access alert) |
 
 ---
 
@@ -568,9 +568,9 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Issue:** 삭제·이름 변경 훅에서는 `bpf_d_path`를 쓸 수 없어 시스템 호출 인자(상대 경로일 수 있음)만 얻는다. 무엇을 "생성"으로 볼지(이미 있던 파일의 `O_CREAT` open, 실패한 생성)도 PRD에 없다.
 - **Decision:** (사용자) 같은 상대 경로를 서로 다른 폴더에서 지웠을 때 대상이 구분돼야 하고, 기준 폴더를 확인할 수 없으면 경로를 추정해 붙이지 말고 상대 경로만 확인됐다고 표시한다. (Claude 가정) 프로브가 호출 시점에 `task->fs->pwd`에서 dentry를 거슬러 올라가며 cwd를 읽는다(`fs->root`에서 멈춤, 마운트 경계 포함, 깊이 64). 읽지 못하면 상대 경로로 저장하고 대시보드가 "relative path only; base directory unknown"을 표시한다. 나중에 읽는 `/proc/<pid>/cwd`는 쓰지 않는다. 디렉터리 fd 기준 상대 경로도 그대로 둔다. 생성은 open이 실제로 파일을 만든 경우(`FMODE_CREATED`)와 `mkdir`이고, 실패한 `O_CREAT` open·mkdir는 결과 코드와 함께 실패한 생성으로 기록한다. 이미 있던 파일을 `O_CREAT`로 연 것은 생성이 아니다. truncate/ftruncate는 x86_64 시스템 호출 진입점에 훅한다(내부 함수가 인라인되어 누락됨, DEV_LOG).
 - **Impact:** `process.bpf.c`, `registry.cpp`, README "Not recorded by this build".
-- **Decided by:** Claude 가정
-- **Status:** 확인 대기
-- **Verification:** 작업본 특권 테스트 7/7(`41ae4ed`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished` 포함). 실제 데몬 `41ae4ed` + 브라우저: `sh -c 'cd project-a && rm target.txt && cd ../project-b && rm target.txt'` → `unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `…/project-b/target.txt` 두 줄(DEV_LOG 2026-12-10). "relative path only" 표시는 단위 테스트로만 확인(실제 데몬에서 cwd를 못 읽는 상황은 재현하지 않음).
+- **Decided by:** 사용자 결정(2026-12-10: 기준 폴더를 확보하지 못하면 경로를 추정하지 않고, 상대 경로와 기준 폴더를 모른다는 표시를 남긴다) / Claude 가정(호출 시점 cwd를 읽는 구현 방식)
+- **Status:** 확정
+- **Verification:** 작업본 특권 테스트 7/7(`41ae4ed`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished` 포함). 실제 데몬 `41ae4ed` + 브라우저: `sh -c 'cd project-a && rm target.txt && cd ../project-b && rm target.txt'` → `unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `…/project-b/target.txt` 두 줄(DEV_LOG 2026-12-10). 최종 특권 8/8(`FailedOpensInTwoDirectoriesAreDistinguished` 포함). 디렉터리 fd 기준 경로의 "relative path only; base directory unknown" 표시는 실제 커널·브라우저에서 확인(세션 `01a25e5b-04d3-…`). cwd를 읽지 못하는 경우는 단위 테스트로만 확인.
 
 ### DEC-044. 경고 카드 제목: 기본 제공 비밀 파일 규칙과 그 밖의 규칙
 - **Related Requirement:** REQ-ALERT-3(경고 표시), DEC-030, DEC-040.
@@ -578,6 +578,6 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decision:** 기본 제공 비밀 파일 규칙(`src/packaging/rules.toml`의 `secret-…`)은 기존 제목을 유지하고, 그 밖의 규칙은 "File access alert"로 표시한다. 카드의 Why 줄에 규칙 id와 규칙 `description`, Observed 줄에 실제 읽음 여부가 나온다. `secret-` 접두사는 기본 제공 규칙의 문구만 정하는 임시 방식이며, 사용자 규칙의 일치·경고 생성에는 아무 영향이 없다(README에 명시).
 - **Reason:** 일반 규칙을 민감 파일로 오해하지 않게.
 - **Impact:** `src/monitor/server/src/evidence.rs`, README "테스트 규칙 추가 예시".
-- **Decided by:** 사용자(중립 제목, 임시 방식 허용) + Claude 가정(접두사 기준)
+- **Decided by:** 사용자 결정(2026-12-10: `secret-` 접두사를 제목 선택에 쓰는 임시 방식으로 확정. 사용자 규칙은 접두사가 필요 없다는 점을 README에 설명)
 - **Status:** 확정(임시)
 - **Verification:** 단위 테스트 `user_rules_get_a_neutral_title`. 브라우저(작업본 `536507b`, 2026-12-10 13:43): `.env` 카드 "Sensitive file read" + `secret-dotenv`, `notes.txt` 카드 "File access alert" + `demo-notes: Demo: notes.txt …`.

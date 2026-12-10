@@ -87,6 +87,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND`, run 세션은 run만 알림 | 사용자 승인(2026-12-10) | 확정 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
 | DEC-043 | 파일 경로 절대화(호출 시점 cwd), 기준 폴더 모르면 추정하지 않음, 생성 판정, truncate 훅 위치 | 사용자 결정(추정 금지) + Claude 가정(구현 방식) | 확정 | 특권 8/8, 브라우저 두 폴더 구분, dir-fd 경로 표시 |
 | DEC-044 | 경고 제목: `secret-` 접두사로 제목 선택 — 기본 규칙은 "Sensitive file …", 그 밖은 "File access alert" | 사용자 결정(임시 방식) | 확정(임시) | 단위 테스트, 브라우저(.env는 Sensitive file read, demo-notes는 File access alert) |
+| DEC-045 | Open Files에서 빼는 시점: 연 프로세스가 그 fd를 `close()`한 때(매핑이 남아도) | 사용자(완료 기준) + Claude 가정(구현) | 확인 대기 | 특권 9/9, 브라우저 + `/proc` 비교 |
 
 ---
 
@@ -581,3 +582,12 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decided by:** 사용자 결정(2026-12-10: `secret-` 접두사를 제목 선택에 쓰는 임시 방식으로 확정. 사용자 규칙은 접두사가 필요 없다는 점을 README에 설명)
 - **Status:** 확정(임시)
 - **Verification:** 단위 테스트 `user_rules_get_a_neutral_title`. 브라우저(작업본 `536507b`, 2026-12-10 13:43): `.env` 카드 "Sensitive file read" + `secret-dotenv`, `notes.txt` 카드 "File access alert" + `demo-notes: Demo: notes.txt …`.
+
+### DEC-045. Open Files: 닫힌 fd와 메모리 매핑
+- **Related Requirement:** REQ-FILE-4, REQ-DASH-4.
+- **Issue:** 목록에서 빼는 시점이 핸들의 마지막 close(`__fput`)였다. 라이브러리·로케일 파일은 `mmap` 후 fd를 닫아도 매핑이 핸들을 붙잡아, `/proc/<pid>/fd`에 없는데도 예전 fd 번호로 남았다.
+- **Decision:** (사용자 완료 기준) RUN에서 연 파일은 나오고 닫으면 사라지며, fd를 닫은 매핑 파일은 현재 열린 파일로 보이지 않는다. (Claude 가정) `__x64_sys_close` 진입에서 fd 테이블로 핸들을 찾아, 그 핸들을 연 프로세스가 연 때의 fd 번호를 닫을 때만 이벤트를 보내고 목록에서 뺀다. 닫힘 요약(`file_close`, 읽기·쓰기 합계)은 그대로 마지막 close에 기록한다. 상속된 fd·`dup`은 별도 행이 아니고, `close_range`·`dup2`로 덮어쓴 fd·exec의 CLOEXEC는 다루지 않는다(마지막 close나 세션 종료 때 빠짐).
+- **Impact:** `process.bpf.c`(`on_close_enter`, `fd_file`), `kernel_events.h`(`AT_EVENT_FD_CLOSE`), `registry.cpp`, README REQ-FILE-4.
+- **Decided by:** 사용자(완료 기준) / Claude 가정(구현 범위)
+- **Status:** 확인 대기
+- **Verification:** 특권 테스트 9/9(`MappedFileLeavesOpenFilesWhenItsFdCloses`, 커밋 `7594263`, 사용자 실행). 브라우저(데몬 `7594263`) + 같은 시각 `/proc/<pid>/fd` 비교(DEV_LOG 2026-12-10 14:23).

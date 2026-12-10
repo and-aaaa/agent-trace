@@ -627,3 +627,17 @@ Claude(일반 권한, `.wt/final` 빌드, 가짜 값):
 3. 다크 테마: "Dark theme" 버튼으로 전환·복귀 확인.
 
 README: REQ-FILE-1/4, REQ-ALERT-1/2(`/etc` 기본 경로), REQ-DASH-1~4 상태, 특권 테스트 8개로 갱신.
+
+## 2026-12-10 — Open Files: 닫힌 fd 제거 (작업본 `feature/007-open-files-fd-close`, `7594263`)
+
+사용자: 15:30까지 검증되면 합침. 완료 기준: RUN에서 notes.txt를 열면 나오고 닫으면 사라짐, fd를 닫은 매핑 라이브러리는 열린 파일로 보이지 않음.
+
+원인: 목록에서 빼는 시점이 핸들의 마지막 close(`__fput`)라, `mmap` 후 fd를 닫은 파일(라이브러리·로케일)이 남았다. 수정: `fentry/__x64_sys_close`에서 fd 테이블로 핸들을 찾아, 연 프로세스가 연 때의 fd를 닫으면 `AT_EVENT_FD_CLOSE`를 보내고 레지스트리가 Open Files에서 뺀다. 요약·`file_close`는 그대로 `__fput`(DEC-045).
+
+일반 권한: `make` 0, `make test` 0(데몬 62 — `ClosedFdLeavesOpenFilesBeforeTheHandleCloses` 추가, 모니터 26), `make build-tests` 0, `fmt-check` 0. 커밋 후 빌드 `agent-traced 7594263`(dirty 없음).
+사용자 실행: `.wt/alerts`에서 `sudo make test-privileged` → `[  PASSED  ] 9 tests.`(`MappedFileLeavesOpenFilesWhenItsFdCloses` 3158 ms: open+mmap, close(fd) 후 목록에서 빠짐, munmap 후 `file_close` 기록). 데몬 `7594263`을 `/etc/agent-trace/rules.toml`로 시작(`fdclose-test.db`).
+
+Claude(일반 권한, 모니터 `.wt/alerts` 빌드 8730, 이전 `.wt/final` 모니터 PID 317659는 exe 확인 후 종료):
+- 세션 `01a25e67-bbf9-7046-bad7-6a755a86b14b` `sh -c 'exec 3< notes.txt; sleep 20; exec 3<&-; sleep 45'`. 14:23:09 `/proc`: sh·sleep 모두 fd 3 → notes.txt, sleep 매핑(libc·locale) 17줄. 브라우저: Open Files에 `324582 3 read /tmp/agent-trace-demo/notes.txt` 한 줄만(라이브러리·로케일 없음). 14:23:41 `/proc`: fd 3 없음, 매핑 17줄 그대로. 브라우저: "No files opened by this session are open now."
+  (첫 시도 `01a25e66-2eb8-…`: 열린 동안 notes.txt 한 줄만 확인, 닫힌 뒤 확인 전에 세션이 끝나 다시 실행.)
+- 기존 기능 재확인: `.env` 세션 `01a25e68-8bf1-7765-9ed7-172291b73183` 1 alert(critical), 브라우저 "Sensitive file read" `secret-dotenv` 31 bytes(이 데몬은 `/etc` 기본 9개만 읽어 demo-notes 없음). 두 폴더 삭제 `01a25e68-8cbb-7edf-9ddb-d868d5e7c9a5`: unlink project-a/target.txt, project-b/target.txt(브라우저에서도 두 줄). 실패한 열기·생성 `01a25e68-8d3e-7bc5-b30b-c0e2dac6ec79`: 두 폴더 각각 missing -2, locked -13, nodir/new.txt -2 + create -2.

@@ -581,3 +581,9 @@ Claude(일반 권한, 가짜 파일): `/tmp/agent-trace-demo-two-dirs/project-a/
 `feature/005-change-cwd`를 제출 브랜치에 fast-forward(`a943558`). 클린 재빌드: `make clean`/`make`/`make test`(데몬 60, 모니터 24)/`make build-tests`/`make lint-monitor` 모두 exit 0. 제출 사본 특권 테스트(사용자 실행): `[  PASSED  ] 7 tests.`
 
 사용자가 제출본 데몬으로 재시작(`~/agent-trace`, `--db /var/lib/agent-trace/alerts-test.db`): `daemon status` → `a943558-dirty`, 12:21:33 시작. 같은 두 폴더 실행(세션 `01a25df8-de4f-771f-9682-1540b5f6cbe7`, 146 events, exit 0): `unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`(PID 269799), `…/project-b/target.txt`(PID 269800). 작업본 모니터 PID 254383 확인 후 종료. 보존: 이전 검증 상태 `verified/file-changes`(`32a1fef`), 이번 상태 `verified/change-cwd`.
+
+## 2026-12-10 — 실패한 열기·생성의 기준 폴더 (브랜치 `feature/006-failed-open-cwd`)
+
+방식: 현재 폴더 기준으로 실패한 open이면 BPF가 같은 스레드에서 open 레코드 바로 앞에 `AT_EVENT_CWD`(호출 시점 cwd, 삭제와 같은 걷기)를 보낸다. 데몬은 그 스레드의 다음 open에서 한 번만 쓰고, 없거나 못 읽었으면 상대 경로 그대로 둔다(`/proc` 대체 제거, DEC-043). 새 특권 테스트 `FailedOpensInTwoDirectoriesAreDistinguished`: nobody로 내려가 project-a·b에서 `missing.txt`(ENOENT), `locked.txt`(모드 0, EACCES), `nodir/new.txt`(O_CREAT, ENOENT) 후 `/`로 이동.
+
+1차(`c698adf`, 사용자 실행 12:33): BPF 적재 정상, 두 테스트 실행됨. 결과 코드(-2, -13, -2)는 맞음. 경로는 모두 상대 경로(`missing.txt -2` …), "not read" 진단 없음 → cwd 레코드가 오지 않았거나 쓰이지 않음. 데이터 경로(BPF 조건, 링 버퍼 분배, 테스트 핸들러, registry)는 코드상 맞음. 의심: 레코드를 보내기 전 경로 첫 글자를 `bpf_probe_read_user`로 읽는 단계(실패하면 조용히 건너뜀). 수정: 첫 글자 검사를 없애고 AT_FDCWD 기준 실패 open마다 cwd 레코드를 보냄(절대 경로면 사용자 공간이 무시). 임시 진단 로그 2개(`debug: cwd record …`, `debug: failed open without cwd …`) — 확인 후 제거.

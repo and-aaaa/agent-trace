@@ -337,6 +337,10 @@ void Registry::on_file_open(const at_file_open& record) {
     pending_cwd_.erase(it);
   }
   if (record.path_best_effort != 0 && !path.starts_with('/')) {
+    if (cwd.empty()) {
+      log_info("debug: failed open without cwd tid " +  // TEMP diagnostics
+               std::to_string(record.header.tid) + " " + path);
+    }
     path = absolute(std::move(path), AT_FDCWD_VALUE, cwd);
   }
   Active* active = find_by_index(record.header.session_id);
@@ -391,6 +395,8 @@ void Registry::on_cwd(const at_cwd& record) {
     log_warn("file open: working directory not read (status " + std::to_string(record.status) +
              ", depth " + std::to_string(record.depth) + "); path kept relative");
   }
+  log_info("debug: cwd record tid " + std::to_string(record.header.tid) + " status " +
+           std::to_string(record.status) + " '" + cwd + "'");  // TEMP diagnostics
   const std::scoped_lock lock(mutex_);
   pending_cwd_[record.header.tid] = std::move(cwd);
 }

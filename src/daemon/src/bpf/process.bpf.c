@@ -298,14 +298,11 @@ int BPF_PROG(on_open_exit, int dfd, const char *filename, struct open_how *how, 
   __u64 start_ns = leader_start_time(task);
   __u32 session_id = p->session_id;
 
-  // A failed open with a path relative to the working directory: send the
-  // directory at the call first (records from one thread stay in order).
+  // A failed open resolved against the working directory: send the
+  // directory at the call first (records from one thread stay in order);
+  // user space uses it only when the path argument is relative.
   if (ret < 0 && !p->have_file && dfd == AT_FDCWD_VALUE) {
-    char first = 0;
-    bpf_probe_read_user(&first, 1, (const void *)p->filename);
-    if (first != 0 && first != '/') {
-      emit_open_cwd(session_id, &ns, start_ns);
-    }
+    emit_open_cwd(session_id, &ns, start_ns);
   }
 
   struct at_file_open *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);

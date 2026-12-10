@@ -670,3 +670,14 @@ Claude 확인(14:51): API `GET /api/sessions/…2f7e…` → 404 SESSION_NOT_FOU
 - 소스 ZIP(`~/agent-trace-deliverables/agent-trace-2584afe-source.zip`, 저장소 + 서브모듈 소스 + `SOURCE-2584afe.txt`)을 `.git` 밖의 새 폴더 `/tmp/at-zip-check-2584afe`에 풀어 README대로: `make` 0, `make build-tests` 0, `make test` 0(데몬 64, 모니터 26), `make lint-monitor` 0, `fmt-check` 0, `agent-traced 0.0.0-dev`(`.git` 없음, README에 명시). 같은 커밋을 서브모듈까지 체크아웃한 사본과 비교: libbpf `assets/` 로고 PNG 9개 × 2(libbpf, bpftool/libbpf)가 ZIP에 없었다 — libbpf의 `.gitattributes`가 `assets/** export-ignore`라 `git archive`가 뺐다. 빌드에는 영향이 없지만 서브모듈 소스를 그대로 담도록 묶는 방법을 바꿈(깨끗한 서브모듈 체크아웃의 추적 파일 전체).
 - 병렬 세션에서 브라우저 검증한 `21ad414`(Dashboard: 중지 전 확인창, PRD 그림 9)를 `--no-ff`로 병합 → `7ca7f15`. 변경은 `src/monitor/dashboard/`의 2개 파일. `make clean` 0, `make` 0, `make test` 0(데몬 64, 모니터 26), `make build-tests` 0, `make lint-monitor` 0.
 - 브라우저(통합 모니터 `7ca7f15` 빌드, 데몬 `3c56b72` 보존 기간 테스트 DB): 첫 시도 세션 `01a25e8d-fa5b-74ea-9740-e7de7558f7d6`에서는 확인창 없이 바로 중지됐다 — 서빙 바이너리에는 확인창 문구가 있었고, 이름에 해시가 없는 `dashboard_bg.wasm`을 브라우저가 캐시에서 재사용한 것으로 판단(테스트 세션이라 영향 없음). Ctrl+Shift+R 후 세션 `01a25e8f-3ee2-7f89-83b6-6940ac1e7691`: "Stop session" → 확인창("Stop observing this session?", 영문·한글 안내, Cancel/Stop), Cancel → `active` 유지, 다시 열어 Stop → `stopped`, ended 15:06:43. 이후 5초 동안 명령의 tick2 48→53 증가, event_count 1941 그대로. README에 업그레이드 후 강력 새로고침 안내 추가(파일 이름 해시는 고치지 않음).
+
+## 2026-12-10 — PRD 명시 요구 중 바로 검증 가능한 항목 (코드 = 최종 `4c49813`; 데몬 `3c56b72`, 모니터 `7ca7f15` 빌드)
+
+- NFR-PRIV-1(사용자 실행): `sudo find /var/lib/agent-trace -maxdepth 1 -type f -exec stat -c '%a %U:%G %s %n' {} +` → 현재 테스트 DB `retention-test.db`(+`-wal`, `-shm`)를 포함한 9개 파일 모두 `600 root:root`. 폴더는 `drwx------ root root`(일반 사용자 `ls` 거부). 판정은 이번 테스트에 쓴 파일 기준.
+- NFR-PRIV-2: `ss -ltn` → `127.0.0.1:8730`만. WSL 주소(172.29.x):8730 연결 거부. Host 헤더 `127.0.0.1:8730`/`localhost:8730` 200, `evil.example:8730`·`127.0.0.1:9999`·`localhost.evil.example:8730` 403.
+- NFR-PRIV-4/5: `run -- /bin/true --token=fake-secret-value --password fake-pass-value` → API `command_line` `/bin/true '--token=***' --password '***'`, exec argv 동일, 원래 값 0회. 끄는 설정은 미구현.
+- NFR-PERF-3: 20회 `run -- /bin/true` 전체 시간 중앙값 116.3 ms, 최대 149.0 ms(`/bin/true` 단독 0.8 ms). 세션 종료·요약 포함이라 시작 지연의 상한.
+- NFR-MEM-1: 미검증. 유휴 데몬 RSS 45 MB. 사용자 실행 `bpftool -j map show | python3 …` 합계 명령이 실패(`'str' object has no attribute 'get'`) — 맵 메모리 합계를 얻지 못했으므로 통과로 보지 않음. 부하 시험 없음.
+- REQ-BUILD-3(검토): `src/monitor/Cargo.lock` 417개 crate에 AI 서비스 crate 없음, 추적 소스·빌드 파일(문서 제외)에 AI 서비스 주소 없음.
+- PRD ID 정리: Pages 자동 게시는 REQ-DEMO-2(미구현), 릴리스는 REQ-BUILD-2(미구현), REQ-BUILD-3은 AI 의존성 없음(검토로 확인).
+- Copy path(`8208884`, `feature/010-copy-path`)는 최종 ZIP 재검증 시간이 부족해 합치지 않음.

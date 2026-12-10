@@ -617,3 +617,13 @@ Claude(일반 권한, `.wt/final` 빌드, 가짜 값):
 3. 실패한 열기·생성 → 세션 `01a25e59-f455-77d9-ad5d-a89940409be3`: project-a/missing.txt -2, project-a/locked.txt -13, project-a/nodir/new.txt -2 + create -2, project-b 같은 4건 — 모두 절대 경로, 각기 다른 PID.
 
 보존: `verified/final`(이 기록 커밋). 외부 push 없음.
+
+## 2026-12-10 — 마감 16:00으로 변경 후: 제출본으로 미검증 항목 확인 (데몬·모니터 `165bccc`, `.wt/final`)
+
+사용자: 마감 16:00 KST, 새 기능 없이 재현 가능한 미검증 항목과 문서 마무리(DEC-036).
+
+1. 기준 폴더 모름 표시(실제 커널): `run -- python3 -c '… fd=os.open("project-a"); os.open("missing.txt", dir_fd=fd); os.unlink("target.txt", dir_fd=fd)'` → 세션 `01a25e5b-04d3-7792-a0e7-9cadfb24d3f6`: `#101 file open missing.txt (relative path only; base directory unknown) failed: ENOENT`, `#102 file change unlink target.txt (relative path only; base directory unknown)`. 디렉터리 fd는 따라가지 않으므로 추정하지 않음(DEC-043). 그 디렉터리 fd의 open(`#100 /tmp/agent-trace-demo-dirfd/project-a … fd 3`)이 바로 앞에 보임. 파일은 실제로 삭제됨.
+2. Open Files 화면(브라우저): `run -- sh -c 'exec 3< notes.txt; sleep 90'` 실행 중 세션 `01a25e5b-0571-7143-86ec-28ef63db57a9`: `318426 3 read /tmp/agent-trace-demo/notes.txt` 표시, "2 live processes", Stop session 버튼. 발견한 한계: 메모리 매핑으로만 남은 핸들(fd는 이미 닫힘)도 열 때의 fd 번호로 나옴 — sleep(318428)의 라이브러리·로케일 파일 14개가 "fd 4". 고치지 않고 README에 한계로 기록.
+3. 다크 테마: "Dark theme" 버튼으로 전환·복귀 확인.
+
+README: REQ-FILE-1/4, REQ-ALERT-1/2(`/etc` 기본 경로), REQ-DASH-1~4 상태, 특권 테스트 8개로 갱신.

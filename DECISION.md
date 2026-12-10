@@ -495,8 +495,9 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decision (2026-12-09):** 13:30 기능 동결을 취소하고 15:00 KST까지 구현·검증을 계속한다(사용자). 기능이 통과할 때마다 제출 파일·README·검증 결과를 갱신한다. 마감까지 검증하지 못한 변경은 마지막으로 검증된 제출본에 섞지 않는다. 방식(Claude 가정): 검증된 상태는 `feature/001-daemon-build-skeleton` 브랜치 커밋으로 유지하고, 새 기능은 별도 브랜치(`feature/002-file-alerts` 등)에서 작업해 검증 후에만 합친다. 남은 PRD 항목은 미구현 또는 미검증으로 기록한다.
 - **Reason:** 사용자 결정(일정·원칙).
 - **Decided by:** 사용자(일정) / Claude 가정(브랜치 방식)
-- **Status:** 확인 대기
-- **Verification:** —
+- **Status:** 확정
+- **Change (2026-12-10 14:08, 사용자):** 마감을 2026-12-10 16:00 KST로 변경. 진행 중이던 최종 재현을 끝내고 통과한 버전을 `verified/final`로 보존한 뒤, 남은 시간에는 새 기능 없이 제출본으로 재현 가능한 미검증 항목 확인과 README·검증 기록 마무리.
+- **Verification:** 검증된 상태마다 로컬 브랜치 `verified/*`로 보존(stage1-run, file-alerts, notify, file-changes, change-cwd, final). 외부 push 없음.
 
 ### DEC-037. 실패한 open과 `file_open` 규칙
 - **Related Requirement:** REQ-ALERT-1·3, REQ-FILE-1.

@@ -132,17 +132,17 @@ apart; out-of-scope actions not mistaken for "clean").
 | Requirement | Status | Evidence / what is missing |
 |---|---|---|
 | REQ-SESS (RUN sessions), REQ-PROC (fork/exec/exit), REQ-STORE-1/3 (SQLite, masking) | verified | DEV_LOG 2026-12-09 "DEC-017 E2E" and 2026-12-10 runs: real `run` sessions, masking `--token=***`, exit code passed through, reopened after daemon restart |
-| REQ-FILE-1 open/close with path, flags, result | verified (existing, missing, permission denied) | privileged tests `OpenOnlyAndReadAreRecordedAndAlerted`, `FailedOpensInTwoDirectoriesAreDistinguished` (ENOENT, EACCES, failed create; same relative path in two folders); browser: each failure shown with its folder and reason. A failed open's relative path is joined only with the directory read at the call; otherwise it is shown as "relative path only; base directory unknown" (unit-tested, not reproduced on a real kernel) |
+| REQ-FILE-1 open/close with path, flags, result | verified (existing, missing, permission denied) | privileged tests `OpenOnlyAndReadAreRecordedAndAlerted`, `FailedOpensInTwoDirectoriesAreDistinguished` (ENOENT, EACCES, failed create; same relative path in two folders); browser: each failure shown with its folder and reason. A failed open's relative path is joined only with the directory read at the call; otherwise it is shown as "relative path only; base directory unknown" (real kernel: `openat(dirfd, "missing.txt")` and `unlinkat(dirfd, "target.txt")` are shown with this mark; the directory fd's own open is on the timeline just before) |
 | REQ-FILE-2 per-handle read/write totals | verified | `FileProbeTest.ReadsAreAggregatedPerHandle`: 10 × 4096 B from 30 000 B → 10 calls, 40 960 requested, 30 000 actual |
 | REQ-FILE-3 create/unlink/rename/truncate | verified | privileged tests `ChangesAreRecordedOnce`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished`, `FailedOpensInTwoDirectoriesAreDistinguished` (8/8); browser: `rm target.txt` in two folders shown as two absolute paths; failed creates shown with folder and ENOENT |
-| REQ-FILE-4 Open Files | verified in the daemon; dashboard view not checked in a browser | `FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen`; files open before a session (WATCH) not covered |
+| REQ-FILE-4 Open Files | verified | `FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen`; browser: `sh -c 'exec 3< notes.txt; sleep 90'` lists `notes.txt` (PID, fd 3). A file kept open only by a memory mapping after `close()` is still listed, with the fd number it had when opened (libraries, locale files); files open before a session (WATCH) not covered |
 | REQ-FILE-5 covered I/O calls | verified for read/readv; listed below | not covered: mmap, sendfile, splice, io_uring |
-| REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; `/etc/agent-trace/rules.toml` default path not exercised (tests used `--rules`, DEC-038) |
+| REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; default path verified: rules installed to `/etc/agent-trace/rules.toml`, daemon started without `--rules` → `9 rule(s) loaded from /etc/agent-trace/rules.toml` (final reproduction) |
 | REQ-ALERT-3 evaluated before storage, stored with the event | verified | real `run` sessions: alerts stored, shown, and shown again after restart; two-rule case unit-tested |
 | REQ-ALERT-4 default rules | file rules verified for `.env`; others unit-tested | `RulesDefault.PackagedRulesParse`; `docker.sock` rule loads but cannot fire (unix_connect not collected) |
 | REQ-ALERT-5 desktop notifications | call path verified; popup not shown on WSL | `run` calls `notify-send` once per critical alert of its session and `monitor` does not repeat run sessions (fake notifier: run 1 call, monitor 0); without a notification service they print one warning and continue (DEV_LOG 2026-12-10). WSLg has no `org.freedesktop.Notifications` service, so no popup appears there; check on a Linux desktop. Dashboard link in the notification assumes port 8730 |
-| REQ-DASH-1/2/3 list, timeline, filters | verified (list, timeline); filters unit-tested | filter controls and dark theme not checked in a browser |
-| REQ-DASH-4 Open Files view | built, not checked in a browser | |
+| REQ-DASH-1/2/3 list, timeline, filters | verified | browser: Type filter (File change), Path filter (`/tmp/agent-trace-demo-failed/**`), dark/light theme switch |
+| REQ-DASH-4 Open Files view | verified | browser, live session (see REQ-FILE-4) |
 | REQ-DASH-5 severity highlight, loss marker | alert highlight verified (critical, warn) | loss marker only unit/visual with fake data |
 | REQ-NET-1..4 network | not implemented | |
 | REQ-WATCH, REQ-CLI `watch`, `daemon start/stop` | not implemented | start the daemon with `sudo build/daemon/agent-traced` |
@@ -231,7 +231,7 @@ make -C src/daemon fmt-check    # exit 0
 With sudo (after `make build-tests`):
 
 ```sh
-sudo make test-privileged   # [  PASSED  ] 5 tests (exec count, RUN process tree, file open/read/missing with alerts, 10×4096 read totals, Open Files)
+sudo make test-privileged   # [  PASSED  ] 8 tests (exec count, RUN process tree, file open/read/missing with alerts, 10×4096 read totals, file changes, same relative delete in two folders, failed opens in two folders, Open Files)
 ```
 
 `sudo make test-privileged` stops with "run 'make build-tests' first" if its

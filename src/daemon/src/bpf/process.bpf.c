@@ -493,7 +493,7 @@ static __always_inline __u32 read_filename(char *buf, __u32 size, struct filenam
   return n > 0 ? (__u32)n : 0;
 }
 
-#define AT_CWD_DEPTH 48
+#define AT_CWD_DEPTH 64  // a power of two: indexes are masked for the verifier
 
 struct cwd_scratch {
   __u64 dentries[AT_CWD_DEPTH];
@@ -548,7 +548,8 @@ static long cwd_collect(__u64 index, void *ctx) {
   if (n >= AT_CWD_DEPTH) {
     return 1;
   }
-  s->dentries[n] = (__u64)d;
+  barrier_var(n);
+  s->dentries[n & (AT_CWD_DEPTH - 1)] = (__u64)d;
   w->n = n + 1;
   w->dentry = (__u64)parent;
   return 0;
@@ -563,13 +564,14 @@ static long cwd_write(__u64 index, void *ctx) {
     w->failed = 1;
     return 1;
   }
-  __u32 idx = w->n - 1 - (__u32)index;
+  __u32 idx = w->n - 1 - (__u32)index;  // < n <= AT_CWD_DEPTH
   __u32 off = w->off;
-  if (idx >= AT_CWD_DEPTH || off >= AT_PATH_MAX - 1) {
+  if (off >= AT_PATH_MAX - 1) {
     w->failed = 1;
     return 1;
   }
-  struct dentry *cur = (struct dentry *)s->dentries[idx];
+  barrier_var(idx);
+  struct dentry *cur = (struct dentry *)s->dentries[idx & (AT_CWD_DEPTH - 1)];
   p->cwd[off & (AT_PATH_MAX - 1)] = '/';
   off++;
   const unsigned char *name = BPF_CORE_READ(cur, d_name.name);

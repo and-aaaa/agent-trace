@@ -565,7 +565,10 @@ static long cwd_write(__u64 index, void *ctx) {
   }
   __u32 n = w->n;
   __u32 off = w->off;
-  if (index >= n || off >= AT_PATH_MAX - 1) {
+  if (index >= n) {
+    return 1;  // every component written
+  }
+  if (off >= AT_PATH_MAX - 1) {
     w->failed = 1;
     return 1;
   }

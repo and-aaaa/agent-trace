@@ -155,7 +155,9 @@ Where to continue (suggested order): REQ-ALERT-5 notifications
 `registry.cpp`), REQ-NET, WATCH. Open decisions waiting for the PRD author or
 the user are marked "결정 대기" in `DECISION.md`.
 
-Git: the branch `feature/001-daemon-build-skeleton` is the submission. The
+Git: the branch `feature/001-daemon-build-skeleton` is the submission. The local
+branch `verified/file-alerts` marks the state verified on 2026-12-10 (file
+events and alerts, privileged tests 5/5 in the submission checkout). The
 local branch `verified/stage1-run` marks the earlier verified RUN-only state.
 
 ## Repository layout

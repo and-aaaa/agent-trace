@@ -468,3 +468,14 @@ RUN ② 읽기: `agent-trace run -- cat .env`
   - 직전 작업본 데몬 실행에서 경고 근거 API 확인: `demo-notes` warn, `/usr/bin/cat`, 35 B read; `secret-dotenv` critical, 40 B read.
 - 제출 사본의 `sudo make test-privileged` 결과는 아직 받지 않음(작업본에서는 5/5 통과).
 - README 재작성: 처음 실행하기, 이벤트 한 건의 경로, 수정 시작 파일, 테스트 규칙 예시, REQ별 구현 현황과 증거. README의 명령은 위에서 확인한 것만 사용. `/etc` 설치 명령은 "미확인"으로 표시.
+
+## 2026-12-10 — 제출 사본 특권 테스트 (사용자 실행)
+
+`~/agent-trace`(커밋 `8ecf9d9`의 소스, 빌드는 `a01a38a` 클린 재빌드 — 이후 커밋은 문서만)에서 `sudo make test-privileged` → `[  PASSED  ] 5 tests.`
+- ExecCountProbeTest.RecordsExactlyOneExecForTrueChild OK (9 ms)
+- FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted OK (794 ms)
+- FileProbeTest.ReadsAreAggregatedPerHandle OK (950 ms)
+- FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen OK (2827 ms)
+- ProcessProbeTest.RunSessionRecordsTheProcessTree OK (839 ms)
+
+이로써 제출 사본에서 빌드, 단위 테스트, 특권 테스트, 실제 데몬 RUN → 경고 → 브라우저 확인이 모두 같은 소스로 확인됨. 보존: 로컬 브랜치 `verified/file-alerts`.

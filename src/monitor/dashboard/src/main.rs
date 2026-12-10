@@ -366,8 +366,12 @@ fn SessionPage(id: String) -> Element {
         }
     });
 
+    // PRD figure 9: Stop asks first, because it ends recording only and the
+    // observed program keeps running.
+    let mut confirm_stop = use_signal(|| false);
     let stop_id = id.clone();
     let stop = move |_| {
+        confirm_stop.set(false);
         let id = stop_id.clone();
         spawn(async move {
             if let Err(e) = api::<Session>("POST", &format!("/api/sessions/{id}/stop")).await {
@@ -400,7 +404,24 @@ fn SessionPage(id: String) -> Element {
                         }
                         LossMarker { session: s.clone() }
                         if s.status == "active" {
-                            button { class: "stop", onclick: stop, "Stop session" }
+                            button { class: "stop", onclick: move |_| confirm_stop.set(true), "Stop session" }
+                        }
+                    }
+                    if s.status == "active" && confirm_stop() {
+                        div { class: "confirm-backdrop",
+                            div {
+                                class: "confirm",
+                                role: "alertdialog",
+                                aria_modal: "true",
+                                aria_labelledby: "stop-confirm-title",
+                                h2 { id: "stop-confirm-title", "Stop observing this session?" }
+                                p { "Only recording stops. The running program keeps running." }
+                                p { class: "muted small", "기록만 중지되며, 실행 중인 프로그램은 계속 실행됩니다." }
+                                div { class: "confirm-actions",
+                                    button { autofocus: true, onclick: move |_| confirm_stop.set(false), "Cancel" }
+                                    button { class: "stop", onclick: stop, "Stop" }
+                                }
+                            }
                         }
                     }
                     p { class: "muted small", "Session {s.id}" }

@@ -147,7 +147,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | REQ-DASH-5 severity highlight, loss marker | alert highlight verified (critical, warn) | loss marker only unit/visual with fake data |
 | REQ-NET-1..4 network | not implemented | |
 | REQ-WATCH, REQ-CLI `watch`, `daemon start/stop` | not implemented | start the daemon with `sudo build/daemon/agent-traced` |
-| REQ-STORE-2 retention, config file | not implemented | |
+| REQ-STORE-2 retention | verified (`retention_days` only) | `retention_days` in `/etc/agent-trace/config.toml` (or `--config <path>`): default 30, 0 keeps everything; sessions that ended earlier are deleted with their events and alerts at start and every 24 h; active sessions are never deleted; an invalid value stops the start with `file:line` (DEC-046). Unit tests `RetentionDeletesOnlySessionsEndedBeforeTheCutoff`, `StoreRetention.ConfigValues`. Real daemon `3c56b72`, separate test DB `retention-test.db`, `retention_days = 1`: of two real sessions, one was moved 2 days back in the test DB; at restart `retention: deleted 1 session(s) …`; API 404 for the old session and its events, the recent one kept with its 13 events; browser list shows only the recent one. The 24 h repeat was not waited for. Other config keys (masking patterns, enable flag) are not implemented and are ignored |
 | REQ-DEMO, REQ-BUILD-2/3 (Pages, Releases) | not implemented | no push or deployment was approved (DEC-032) |
 | NFR measurements | not measured | |
 | CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
@@ -242,8 +242,10 @@ binary is older than the sources, so sudo never creates root-owned files under
 Daemon options: `--socket <path>` (default
 `/run/agent-trace/agent-trace.sock`), `--db <path>` (default
 `/var/lib/agent-trace/agent-trace.db`), `--rules <path>` (default
-`/etc/agent-trace/rules.toml`). To install the default rules at the PRD path
-(not exercised on the development machine yet):
+`/etc/agent-trace/rules.toml`), `--config <path>` (default
+`/etc/agent-trace/config.toml`; only `retention_days` is read, e.g.
+`retention_days = 30`; a missing file means 30 days). To install the default
+rules at the PRD path (verified in the final reproduction):
 
 ```sh
 sudo install -D -m 0644 src/packaging/rules.toml /etc/agent-trace/rules.toml

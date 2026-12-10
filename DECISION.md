@@ -88,6 +88,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-043 | 파일 경로 절대화(호출 시점 cwd), 기준 폴더 모르면 추정하지 않음, 생성 판정, truncate 훅 위치 | 사용자 결정(추정 금지) + Claude 가정(구현 방식) | 확정 | 특권 8/8, 브라우저 두 폴더 구분, dir-fd 경로 표시 |
 | DEC-044 | 경고 제목: `secret-` 접두사로 제목 선택 — 기본 규칙은 "Sensitive file …", 그 밖은 "File access alert" | 사용자 결정(임시 방식) | 확정(임시) | 단위 테스트, 브라우저(.env는 Sensitive file read, demo-notes는 File access alert) |
 | DEC-045 | Open Files에서 빼는 시점: 연 프로세스가 그 fd를 `close()`한 때(매핑이 남아도) | 사용자 승인(README 한계 유지 조건) | 확정 | 특권 9/9, 브라우저 + `/proc` 비교 |
+| DEC-046 | 보존 기간: 설정 파일에서 `retention_days`만 읽음, 활성 세션 제외, 잘못된 값은 시작 중단 | Claude 가정 | 확인 대기 | 단위 테스트, 실제 데몬 별도 테스트 DB |
 
 ---
 
@@ -591,3 +592,12 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decided by:** 사용자(완료 기준) / Claude 가정(구현 범위) → 사용자 승인(2026-12-10 14:3x: README에 적은 한계 — 상속·복제·특수 닫기, WATCH — 를 남은 범위로 유지하는 조건으로 이번 제출본에 승인)
 - **Status:** 확정
 - **Verification:** 특권 테스트 9/9(`MappedFileLeavesOpenFilesWhenItsFdCloses`, 커밋 `7594263`, 사용자 실행). 브라우저(데몬 `7594263`) + 같은 시각 `/proc/<pid>/fd` 비교(DEV_LOG 2026-12-10 14:23).
+
+### DEC-046. 보존 기간(REQ-STORE-2) 구현 범위
+- **Related Requirement:** REQ-STORE-2, FEAT-012.
+- **Issue:** PRD는 `/etc/agent-trace/config.toml`의 `retention_days`(기본 30, 0은 모두 보존)로 종료 후 기간이 지난 세션을 시작 시와 하루 한 번 지우라고 한다. 설정 파일의 다른 키(마스킹 패턴, enable 플래그)와 잘못된 값 처리, 상태별 기준은 정해져 있지 않다.
+- **Decision:** (Claude 가정) 이번 제출본은 `retention_days`만 읽고 다른 키는 무시한다. 파일이 없으면 30일. 0 이상의 정수가 아니면 `file:line: reason`으로 시작을 멈춘다(규칙 파일과 같은 방식, DEC-031). 기준은 종료 시각(`ended_at`)이며 ACTIVE가 아닌 모든 상태(ended, stopped, interrupted)가 대상, ACTIVE는 지우지 않는다. 세션과 그 이벤트·경고를 한 트랜잭션에서 지운다. 시작할 때 한 번, 이후 24시간마다(폴링 스레드). 데몬 옵션 `--config <path>` 추가.
+- **Impact:** `src/daemon/lib/store/retention.{h,cpp}`, `store.cpp`(`delete_ended_before`), `src/main.cpp`, README.
+- **Decided by:** Claude 가정(사용자: 별도 작업본·별도 테스트 DB에서 검증 지시)
+- **Status:** 확인 대기
+- **Verification:** 단위 테스트 2개. 특권 9/9(사용자, `3c56b72`). 실제 데몬 `3c56b72` + 별도 DB `/var/lib/agent-trace/retention-test.db`, `retention_days = 1`: 오래된 세션 1개 삭제, 최근 세션 유지(API·브라우저, DEV_LOG 2026-12-10). 24시간 반복은 기다려 확인하지 않음.

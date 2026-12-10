@@ -648,3 +648,14 @@ Claude(일반 권한, 모니터 `.wt/alerts` 빌드 8730, 이전 `.wt/final` 모
 - 전달본: `git clone --branch feature/001-daemon-build-skeleton ~/agent-trace ~/agent-trace-submission`(`a2117c9`), README 1단계 그대로 `git submodule update --init --recursive`(GitHub에서 받음) exit 0 — libbpf v1.8.0, bpftool v7.8.1, bpftool/libbpf v1.8.0. `make` 0, `make build-tests` 0, `make test` 0(데몬 62, 모니터 26), `make lint-monitor` 0, `fmt-check` 0. `agent-traced a2117c9`(dirty 없음), 빌드 전후 `git status` 0줄. PRD PDF는 포함되지 않음(커밋 제외 유지).
 - `stop`(REQ-SESS-4, 데몬 `7594263` = `1a408fd` 코드): `/tmp/agent-trace-stop`에서 `setsid nohup … run -- sh -c 'i=0; while [ $i -lt 20 ]; do …echo $i > tick; cat notes.txt…; sleep 1; done; exit 7'`. 14:32:50 tick=5에서 `agent-trace stop 01a25e70-9515-7e99-9098-57191aa82648` → exit 0. API: status `stopped`, `ended_at` 14:32:50, `event_count` 682. 명령은 계속 실행되어 tick=20까지 진행 후 종료, `run` 출력 `stopped: 682 events …`, `run exit=7`. 30초 뒤에도 event_count 682. 두 번째 `stop`도 exit 0. 브라우저: `stopped`, ended 14:32:50, 682 events.
   첫 시도(`01a25e6f-…`)는 검증 스크립트가 끝날 때 WSL이 백그라운드 명령을 함께 끝내 tick 12에서 멈췄다 — 테스트 구성 문제로 판단하고 `setsid`로 다시 실행.
+
+## 2026-12-10 — REQ-STORE-2 보존 기간 (작업본 `feature/008-retention`, `3c56b72`)
+
+구현(DEC-046): `retention_days`(`--config`, 기본 `/etc/agent-trace/config.toml`, 없으면 30, 0은 모두 보존), 시작 시와 24시간마다 `ended_at`이 기준보다 이전인 비활성 세션을 이벤트·경고와 함께 삭제.
+일반 권한: `make` 0, `make test` 0(데몬 64 — `RetentionDeletesOnlySessionsEndedBeforeTheCutoff`, `StoreRetention.ConfigValues` 추가, 모니터 26), `make build-tests` 0, `fmt-check` 0. 처음 빌드에서 toml++ 예외 모드를 잘못 써 컴파일 오류 → `rules.cpp`와 같은 try/catch로 수정.
+주의: 준비 스크립트에 `sudo -n true`(자격 확인만, 출력 없음 = 캐시 없음)를 넣었다 — sudo를 직접 실행하지 않는 규칙 위반이라 제거하고 사용자에게 알림.
+
+사용자 실행: `.wt/alerts`에서 `sudo make test-privileged` → `[  PASSED  ] 9 tests.`. 데몬 `--db /var/lib/agent-trace/retention-test.db --config /tmp/agent-trace-retention/config.toml`(`retention_days = 1`) → `retention: 1 day(s)`, `deleted 0`.
+Claude: 세션 2개 기록 — `01a25e7a-2f7e-74fa-b02a-24987cf91789`(10 events), `01a25e7a-2ff0-7dbb-aeb1-5a19245d19b9`(13 events). 시험용 스크립트 `/tmp/agent-trace-retention/age-session.py`(테스트 DB의 2f7e 시작·종료 시각만 2일 앞으로) 작성.
+사용자 실행: 데몬 Ctrl-C → `sudo python3 /tmp/agent-trace-retention/age-session.py` → 같은 명령으로 재시작: `retention: 1 day(s)`, `retention: deleted 1 session(s) ended more than 1 day(s) ago`, `probes attached`.
+Claude 확인(14:51): API `GET /api/sessions/…2f7e…` → 404 SESSION_NOT_FOUND, 이벤트 요청도 404; `…2ff0…` → 200, `ended`, 이벤트 13개; 목록 1개. 브라우저: 2f7e "Cannot load session … no session", 목록에는 recent-session 한 줄. 이벤트 행 자체의 삭제는 DB를 직접 열어 보지 않았고 단위 테스트로 확인.

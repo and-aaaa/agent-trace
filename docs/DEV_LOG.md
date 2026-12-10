@@ -530,3 +530,5 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 버그: truncate의 경로가 `/usr/lib/locale/C.utf8/LC_CTYPE`로 기록됨. `truncate` 프로그램은 로케일 파일을 fd 3으로 열어 mmap 후 닫는다 — 매핑이 핸들을 잡고 있어 `__fput`이 종료 때까지 오지 않으므로 fd 3 핸들이 여럿 "열림"으로 남고, fd 번호로 핸들을 찾던 코드가 다른 핸들을 골랐다. 특권 테스트는 이 상황을 만들지 않아 통과했었다.
 
 수정(브랜치 `feature/004-file-changes`): ftruncate 진입에서 `task->files->fdt->fd[fd]`로 struct file 주소를 읽어 레코드에 넣고, 사용자 공간은 그 주소로 핸들을 찾는다(없으면 `/proc/<pid>/fd`). 단위 테스트에 같은 fd의 두 핸들, 특권 테스트에 mmap 후 close → 같은 fd 재사용 → ftruncate 단계 추가. 일반 권한: build-tests 0, test 59 통과, fmt-check 0. 제출 브랜치는 수정 검증 전까지 `771db1d`에 둔다.
+
+특권 테스트(사용자 실행, 작업본 `1ee82c3`): `[  PASSED  ] 6 tests.` — ChangesAreRecordedOnce OK (103 ms, mmap 후 같은 fd 재사용 단계 포함).

@@ -565,3 +565,13 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 특권 테스트 2개(`89e8524`, 12:10): 실패, 그러나 진단으로 원인 특정 — 모든 변경이 `status 4, depth 2`: 루트 도달(깊이 2 = tmp/agent-trace-file-test.X, 정확)은 성공, 이름 쓰기 단계 실패. 원인: 쓰기 `bpf_loop`를 고정 64회로 돌리며 index >= n(이미 다 씀)을 실패로 표시한 코드 실수. 수정: index >= n이면 정상 종료.
 
 특권 테스트 2개(`cc03c00`, 사용자 실행): `exit=0`, `[  PASSED  ] 2 tests.` — ChangesAreRecordedOnce(상대 경로 인자 → 절대 경로)와 SameRelativeDeleteInTwoDirectoriesIsDistinguished(project-a/target.txt, project-b/target.txt 구분) 통과. 진단 경고 없음. 4번째 접근(맵에 둔 걷기 상태 + fs->root 종료)이 커널 6.18에서 동작 확인.
+
+## 2026-12-10 — 두 폴더 같은 상대 경로 삭제: 특권 7/7, 실제 데몬과 브라우저 확인
+
+작업본 전체 특권 테스트(사용자 실행, `41ae4ed`): `[  PASSED  ] 7 tests.` (SameRelativeDeleteInTwoDirectoriesIsDistinguished 103 ms 포함).
+
+사용자가 작업본 데몬을 별도 DB로 시작: `cd ~/agent-trace/.wt/alerts && sudo build/daemon/agent-traced --rules src/packaging/rules.toml --db /var/lib/agent-trace/cwd-test.db` → 규칙 9개, probes attached. `daemon status` → `version 41ae4ed`, 프로세스 12:14:34 시작.
+
+Claude(일반 권한, 가짜 파일): `/tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `project-b/target.txt` 생성 후 `agent-trace run -- sh -c 'cd project-a && rm target.txt && cd ../project-b && rm target.txt'` → 세션 `01a25df2-7674-7290-ad44-2d3049b7cb8c`, 145 events, exit 0, 두 파일 삭제됨. 작업본 모니터(`--port 8731`, PID 254383)로 브라우저에서 Type=File change: `#46 12:15:00.854 PID 254380 unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `#113 12:15:00.855 PID 254381 unlink /tmp/agent-trace-demo-two-dirs/project-b/target.txt` — 서로 다른 rm 프로세스, 서로 다른 절대 경로로 구분됨. 상단 `daemon 41ae4ed`.
+
+미확인: 기준 폴더를 못 읽어 "relative path only" 표시가 나오는 실제 상황(단위 테스트로만 확인).

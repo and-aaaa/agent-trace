@@ -85,7 +85,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
 | DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
 | DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND` | Claude 가정 | 확인 대기 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
-| DEC-043 | 파일 변경 경로 절대화, 생성 판정, truncate 훅 위치 | Claude 가정 | 확인 대기 | 작업본 특권 테스트 6/6 |
+| DEC-043 | 파일 변경 경로 절대화(호출 시점 cwd, 추정 금지), 생성 판정, truncate 훅 위치 | 사용자(추정 금지·구분 기준) + Claude 가정 | 확인 대기 | 작업본 특권 7/7, 브라우저 두 폴더 구분 |
 
 ---
 
@@ -564,9 +564,9 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 ### DEC-043. 파일 변경 경로와 생성 판정
 - **Related Requirement:** REQ-FILE-3.
 - **Issue:** 삭제·이름 변경 훅에서는 `bpf_d_path`를 쓸 수 없어 시스템 호출 인자(상대 경로일 수 있음)만 얻는다. 무엇을 "생성"으로 볼지(이미 있던 파일의 `O_CREAT` open, 실패한 생성)도 PRD에 없다.
-- **Decision (Claude 가정):** 경로는 인자를 프로세스 cwd로 절대화한다(디렉터리 fd 기준 상대 경로는 그대로 둔다). 생성은 open이 실제로 파일을 만든 경우(`FMODE_CREATED`)와 `mkdir`이고, 실패한 `O_CREAT` open·mkdir는 결과 코드와 함께 실패한 생성으로 기록한다. 이미 있던 파일을 `O_CREAT`로 연 것은 생성이 아니다. truncate/ftruncate는 x86_64 시스템 호출 진입점에 훅한다(내부 함수가 인라인되어 누락됨, DEV_LOG).
+- **Decision:** (사용자) 같은 상대 경로를 서로 다른 폴더에서 지웠을 때 대상이 구분돼야 하고, 기준 폴더를 확인할 수 없으면 경로를 추정해 붙이지 말고 상대 경로만 확인됐다고 표시한다. (Claude 가정) 프로브가 호출 시점에 `task->fs->pwd`에서 dentry를 거슬러 올라가며 cwd를 읽는다(`fs->root`에서 멈춤, 마운트 경계 포함, 깊이 64). 읽지 못하면 상대 경로로 저장하고 대시보드가 "relative path only; base directory unknown"을 표시한다. 나중에 읽는 `/proc/<pid>/cwd`는 쓰지 않는다. 디렉터리 fd 기준 상대 경로도 그대로 둔다. 생성은 open이 실제로 파일을 만든 경우(`FMODE_CREATED`)와 `mkdir`이고, 실패한 `O_CREAT` open·mkdir는 결과 코드와 함께 실패한 생성으로 기록한다. 이미 있던 파일을 `O_CREAT`로 연 것은 생성이 아니다. truncate/ftruncate는 x86_64 시스템 호출 진입점에 훅한다(내부 함수가 인라인되어 누락됨, DEV_LOG).
 - **Impact:** `process.bpf.c`, `registry.cpp`, README "Not recorded by this build".
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
-- **Verification:** 작업본 특권 테스트 `ChangesAreRecordedOnce` 통과(6/6, `b18d893`).
+- **Verification:** 작업본 특권 테스트 7/7(`41ae4ed`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished` 포함). 실제 데몬 `41ae4ed` + 브라우저: `sh -c 'cd project-a && rm target.txt && cd ../project-b && rm target.txt'` → `unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `…/project-b/target.txt` 두 줄(DEV_LOG 2026-12-10). "relative path only" 표시는 단위 테스트로만 확인(실제 데몬에서 cwd를 못 읽는 상황은 재현하지 않음).
 

@@ -134,7 +134,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | REQ-SESS (RUN sessions), REQ-PROC (fork/exec/exit), REQ-STORE-1/3 (SQLite, masking) | verified | DEV_LOG 2026-12-09 "DEC-017 E2E" and 2026-12-10 runs: real `run` sessions, masking `--token=***`, exit code passed through, reopened after daemon restart |
 | REQ-FILE-1 open/close with path, flags, result | verified (existing and missing files) | privileged test `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted`; permission-denied (EACCES) not tested |
 | REQ-FILE-2 per-handle read/write totals | verified | `FileProbeTest.ReadsAreAggregatedPerHandle`: 10 × 4096 B from 30 000 B → 10 calls, 40 960 requested, 30 000 actual |
-| REQ-FILE-3 create/unlink/rename/truncate | implemented | privileged test `ChangesAreRecordedOnce` (11 changes incl. failures, worktree 6/6); browser not yet checked |
+| REQ-FILE-3 create/unlink/rename/truncate | implemented | privileged tests `ChangesAreRecordedOnce`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished` (worktree 7/7); browser: `rm target.txt` in two folders shown as two absolute paths |
 | REQ-FILE-4 Open Files | verified in the daemon; dashboard view not checked in a browser | `FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen`; files open before a session (WATCH) not covered |
 | REQ-FILE-5 covered I/O calls | verified for read/readv; listed below | not covered: mmap, sendfile, splice, io_uring |
 | REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; `/etc/agent-trace/rules.toml` default path not exercised (tests used `--rules`, DEC-038) |
@@ -257,5 +257,9 @@ path to keep an older database untouched.
 Network activity; data moved by memory mapping, `sendfile`, `splice`, or `io_uring` (REQ-FILE-5). Reads by
 a child process through an inherited file descriptor count toward the handle
 of the process that opened it (DEC-039). File change paths are the syscall
-arguments made absolute with the working directory; a path relative to a
-directory fd other than the working directory stays relative (DEC-043).
+arguments made absolute with the working directory read by the probe at the
+call. When that directory cannot be read, or the path is relative to another
+directory fd, the path is kept relative and the dashboard marks it
+"relative path only; base directory unknown" instead of guessing a base
+(DEC-043). Failed opens (including failed creates) still resolve a relative
+path with `/proc/<pid>/cwd` read later.

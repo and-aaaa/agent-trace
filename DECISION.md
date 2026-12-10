@@ -89,7 +89,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-019 | Rust·dx·crate 버전 | 사용자 | 확인 대기 | 검증됨(빌드) |
 | DEC-020 | 원본 PDF 커밋 여부 | 사용자 | 확인 대기 | 검증됨 |
 | DEC-021 | 제출 목록의 루트 `src/` vs `daemon/`·`monitor/` 구조 | 사용자 | 확인 대기 (C: `src/` 아래로 이동) | 검증 대기 |
-| DEC-022 | 한국어 요약판 "멈추기 확인 창"(그림 9) | 미결정 | 결정 대기 | — |
+| DEC-022 | 한국어 요약판 "멈추기 확인 창"(그림 9) | 사용자(구현 지시) | 구현·검증됨 / 작성자 확인 대기 | 브라우저(병렬 세션, 통합 빌드) |
 | DEC-023 | 커밋 전 파일 모드 정리 | 사용자 | 확인 대기 | 검증됨 |
 | DEC-024 | 이번 단계 StartSession(WATCH)은 UNIMPLEMENTED | Claude 가정 | 확인 대기 | 검증됨(단위) |
 | DEC-025 | 데몬 내부 구조 단순화(락, 스트림, cwd, processes 테이블) | Claude 가정 | 확인 대기 | 일부 검증됨 |
@@ -176,7 +176,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
   - C-11: `google/rpc/status.proto`, `error_details.proto`는 고정한 upstream commit의 원본을 수정 없이 쓰고 출처·라이선스(Apache-2.0)·필요한 고지를 저장소에 남긴다.
   - **이번 승인에 포함하지 않음(미뤄 둠):** C-2, C-3(DaemonStatus/GetDaemonStatus), C-6의 파일·네트워크 body, C-7(ProcessInfo/ListProcesses), C-8(OpenFile/ListOpenFiles), C-9(include_descendants), StreamAlerts 요청. 추가 시 v1 additive 규칙.
 - **Reason:** 사용자 결정. 첫 통합 흐름(DEC-017: RUN → 저장 → 대시보드)에 필요한 부분만 확정.
-- **Impact:** `proto/agenttrace/v1/daemon.proto`, `proto/google/rpc/*`, `proto/README.md`(출처·고지), daemon 저장소·API, monitor 클라이언트. 미뤄 둔 RPC를 쓰는 PRD 동작(`run` 핸드셰이크의 GetDaemonStatus·StreamAlerts, 대시보드 Processes/Open Files 탭)은 이번 흐름에서 빠진다(DEV_LOG에 차이 기록).
+- **Impact:** `src/proto/agenttrace/v1/daemon.proto`, `src/proto/google/rpc/*`, `src/proto/README.md`(출처·고지), daemon 저장소·API, monitor 클라이언트. 미뤄 둔 RPC를 쓰는 PRD 동작(`run` 핸드셰이크의 GetDaemonStatus·StreamAlerts, 대시보드 Processes/Open Files 탭)은 이번 흐름에서 빠진다(DEV_LOG에 차이 기록).
 - **Decided by:** 사용자 (C-2, C-3, C-7, C-8, C-9, StreamAlerts는 미결정)
 - **Status:** 확인 대기 (승인분) / 결정 대기 (미뤄 둔 항목)
 - **Verification:** 검증 대기 — protoc 컴파일, C++ 코드 생성 빌드, ListEvents 페이지 경계·필터 테스트.
@@ -187,7 +187,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) agent-traced가 실행되는 PID namespace를 기준으로 한다 (B) 커널 초기 namespace로 엄격하게 해석(WSL 2에서는 /proc PID와 불일치, PRD 개발 환경에서 동작 불가).
 - **Decision:** A. 데몬은 시작할 때 `/proc/self/ns/pid`의 (커널 dev_t 인코딩, inode)를 BPF rodata로 넘기고 `bpf_get_ns_current_pid_tgid`로 그 namespace의 PID/TGID를 쓴다. 그 namespace에 속하지 않는 task(더 깊은 컨테이너 등)는 대상 밖이다. 일반 Linux에서는 초기 namespace와 같다.
 - **Reason:** 사용자 결정. PRD가 명시한 개발 환경에서 "/proc 값 == 데몬 값" 계약을 지키는 해석.
-- **Impact:** `daemon/src/bpf/exec_count.bpf.c`, `daemon/src/probes/exec_count_probe.*`, 이후 모든 probe의 TGID/TID 기록, ProcessRef.pid 의미(DEC-004 문서화). 테스트 기대값 1은 유지.
+- **Impact:** `src/daemon/src/bpf/exec_count.bpf.c`, `src/daemon/src/probes/exec_count_probe.*`, 이후 모든 probe의 TGID/TID 기록, ProcessRef.pid 의미(DEC-004 문서화). 테스트 기대값 1은 유지.
 - **Decided by:** 사용자
 - **Status:** 확인 대기
 - **Verification:** 검증됨(FEAT-001 범위) — 2026-12-09 사용자 실행: 수정 전 `sudo make test-privileged` 실패(기대 1, 실제 0) → 수정 후 같은 테스트(기대값 1 유지) `[  PASSED  ] 1 test.` (25 ms). `sudo build/daemon/agent-traced` → `agent-traced: info: probes attached`, Ctrl-C 후 `SIGINT received, exiting`, exit 0. 원인(초기 namespace TGID ≠ namespace 내부 PID)은 수정 후 통과로 간접 확인했고, tracefs 진단 결과는 받지 않음. 이후 probe(fork/exit, file, net)에서도 같은 기준이 지켜지는지는 해당 기능 테스트에서 다시 검증.
@@ -198,7 +198,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) Ubuntu 공식 저장소의 clang-tidy-19 (B) clang-tidy-20 (C) clang-tidy 18 우회 설정.
 - **Decision:** A.
 - **Reason:** 확정된 C++23 `std::expected`를 유지하면서 Ubuntu 패키지 범위 안에서 해결.
-- **Impact:** `daemon/Makefile`(`CLANG_TIDY ?= clang-tidy-19`), README apt 명령, `.github/workflows/ci.yml`.
+- **Impact:** `src/daemon/Makefile`(`CLANG_TIDY ?= clang-tidy-19`), README apt 명령, `.github/workflows/ci.yml`.
 - **Decided by:** 사용자
 - **Status:** 확인 대기
 - **Verification:** 검증 대기 — 사용자 `sudo apt-get install -y clang-tidy-19` 후 최소 예제와 `make lint-daemon` 재실행.
@@ -231,7 +231,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) `git ls-remote --tags`에서 `vX.Y(.Z)` 형식 태그를 버전 정렬해 최신값 (B) GitHub Releases 페이지의 "Latest".
 - **Decision:** A. libbpf v1.8.0(85c0d57), bpftool v7.8.1(0711105). bpftool 안의 libbpf도 85c0d57로 동일.
 - **Reason:** 재현 가능한 명령으로 확인 가능. (B)와의 일치 여부는 확인하지 않음.
-- **Impact:** `.gitmodules`, `daemon/external/*`.
+- **Impact:** `.gitmodules`, `src/daemon/external/*`.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** 검증됨(빌드) — submodule 초기화와 `make` 성공.
@@ -242,7 +242,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) `tp_btf/sched_process_exec` (B) `tracepoint/sched/sched_process_exec`.
 - **Decision:** A. 실패 시 B로 교체 가능.
 - **Reason:** BTF는 PRD상 필수 조건이라 새 요구조건이 아니고, tracefs 마운트 여부에 영향받지 않는다.
-- **Impact:** `daemon/src/bpf/exec_count.bpf.c`. FEAT-003 이후 훅 작성 방식.
+- **Impact:** `src/daemon/src/bpf/exec_count.bpf.c`. FEAT-003 이후 훅 작성 방식.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** 검증됨 — WSL 2 kernel 6.18에서 `tp_btf/sched_process_exec` 부착(`probes attached`)과 exec 관측(특권 테스트 count == 1) 확인(DEC-005와 같은 실행). 2026-12-09 `tp_btf/sched_process_fork/exit`도 `ProcessProbeTest`로 부착·관측 확인.
@@ -264,7 +264,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) "Dual BSD/GPL" (B) "GPL" (C) 프로젝트 라이선스 결정 후 맞춤.
 - **Decision:** — (임시로 "Dual BSD/GPL" 사용 중)
 - **Reason:** —
-- **Impact:** `daemon/src/bpf/*.bpf.c`, 저장소 LICENSE 파일.
+- **Impact:** `src/daemon/src/bpf/*.bpf.c`, 저장소 LICENSE 파일.
 - **Decided by:** 미결정
 - **Status:** 결정 대기
 - **Verification:** —
@@ -280,7 +280,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
   - BPF 중간 산출물 보존(`.SECONDARY`).
 - **Options:** 각 문구의 다른 해석(예: lint에 테스트 포함, CFLAGS도 비움).
 - **Reason:** 스펙 문구를 만족하면서 빌드 결과를 재현 가능하게 유지.
-- **Impact:** `daemon/Makefile`, `daemon/lib/common/error.*`.
+- **Impact:** `src/daemon/Makefile`, `src/daemon/lib/common/error.*`.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** 검증됨(빌드 무경고, 무변경 재빌드 0, 헤더 변경 시 해당 객체만 재빌드, fmt-check 통과). lint는 DEC-006 대기.
@@ -291,7 +291,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) 실패 (B) GTEST_SKIP.
 - **Decision:** A. skip은 통과로 오인될 수 있음.
 - **Reason:** 미실행 테스트를 통과로 보고하지 않는다는 원칙.
-- **Impact:** `daemon/tests/privileged/exec_count_test.cpp`.
+- **Impact:** `src/daemon/tests/privileged/exec_count_test.cpp`.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** 검증됨 — 일반 사용자 `make test-privileged`가 FAILED로 끝남.
@@ -361,22 +361,23 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) 그대로 + README 대응표 (B) 루트 `src/` 안내 파일 (C) `src/daemon`·`src/monitor`로 이동 (D) 심볼릭 링크 (E) 제출 아카이브만 재구성.
 - **Decision (2026-12-09):** C. `daemon/` → `src/daemon/`, `monitor/` → `src/monitor/`, 공용 계약 `proto/` → `src/proto/`(사용자 선택). `git mv`로 이동해 이력 유지. 빌드 산출물은 루트 `build/` 유지(`build/daemon/agent-traced`, `build/monitor/agent-trace`). 이동 전 상태는 커밋 `3b08f13`(체크포인트)에 보존.
 - **Reason:** 사용자 결정: 과제의 루트 `src/`는 예시가 아니라 실제 소스코드의 필수 위치. PRD architecture.md의 모듈 경계(daemon/monitor/contract 분리)는 `src/` 아래에서 그대로 유지하고, 최상위 위치만 과제 양식에 맞춘다.
-- **Impact:** `.gitmodules`(path `src/daemon/external/{libbpf,bpftool}`; submodule name은 기존 `daemon/external/...` 유지), 루트 `Makefile`(`-C src/daemon`, `-C src/monitor`), `src/daemon/Makefile`(`OUTPUT` → `../../build/daemon`; proto 경로 `../proto`는 그대로), `src/monitor/Makefile`(`ROOT := ../..`), `.github/workflows/ci.yml`(monitor용 Rust·dx 설치, lint-monitor·fmt-check 추가), README(Repository layout 표), CLAUDE.md, `src/proto/README.md`, `docs/PROTO_RECONSTRUCTION.md`. 이 시점 이전의 DEV_LOG·DECISION 항목에 적힌 `daemon/…`, `monitor/…`, `proto/…` 경로는 이동 전 표기이며 각각 `src/` 아래로 읽는다. PRD architecture.md의 Repository layout과 다르다(PRD는 수정하지 않음).
+- **Impact:** `.gitmodules`(path `src/daemon/external/{libbpf,bpftool}`; submodule name은 기존 `src/daemon/external/...` 유지), 루트 `Makefile`(`-C src/daemon`, `-C src/monitor`), `src/daemon/Makefile`(`OUTPUT` → `../../build/daemon`; proto 경로 `../proto`는 그대로), `src/monitor/Makefile`(`ROOT := ../..`), `.github/workflows/ci.yml`(monitor용 Rust·dx 설치, lint-monitor·fmt-check 추가), README(Repository layout 표), CLAUDE.md, `src/proto/README.md`, `docs/PROTO_RECONSTRUCTION.md`. 이 시점 이전의 DEV_LOG·DECISION 항목에 적힌 `src/daemon/…`, `monitor/…`, `src/proto/…` 경로는 이동 전 표기이며 각각 `src/` 아래로 읽는다. PRD architecture.md의 Repository layout과 다르다(PRD는 수정하지 않음).
 - **Decided by:** 사용자
 - **Status:** 확인 대기
 
 ### DEC-022. 한국어 요약판의 "멈추기 확인 창"
 - **Related Requirement:** agent-trace_PRD.pdf 5.4 그림 9("멈추기 전에 '에이전트는 계속 실행된다'고 확인받는 창") ↔ 영문판 Part 9(멈추기 버튼만 있고 확인 창 서술 없음), REQ-SESS-4.
 - **Issue:** 요약판에만 있는 UI 세부.
-- **Decision:** — (대시보드 단계에서 결정)
-- **Decided by:** 미결정
-- **Status:** 결정 대기
+- **Decision:** — (대시보드 단계에서 결정) → 2026-12-10 사용자 지시로 구현: "Stop session"을 누르면 확인창("Stop observing this session?", "Only recording stops. The running program keeps running." + 한국어 안내, Cancel/Stop). 커밋 `21ad414`, 제출 브랜치에 병합 `7ca7f15`.
+- **Decided by:** 사용자(구현 지시). PRD 작성자 승인은 받지 않음(영문판에 없는 요약판 세부).
+- **Status:** 구현·검증됨 / PRD 작성자 확인 대기
+- **Verification:** 병렬 세션 브라우저 확인(`21ad414`), 통합 빌드 브라우저 확인 — Cancel은 `active` 유지, Stop은 `stopped`, 명령은 계속 실행(DEV_LOG 2026-12-10).
 
 ### DEC-023. 커밋 전 파일 모드 정리
 - **Related Requirement:** 없음(운영). DEC-007.
 - **Issue:** drvfs에서 복사된 미추적 파일이 0777이다. 그대로 `git add`하면 100755로 기록된다. `/add-dir` 경로로 편집한 파일 일부는 이미 0644가 되었다(DEV_LOG).
 - **Options:** (A) 일반 소스·문서만 0644로 맞춤(실행 권한이 필요한 파일은 없음) (B) 그대로 둠.
-- **Decision (2026-12-09):** 디스크 권한은 바꾸지 않고, 0777로 남아 있던 데몬 소스 7개(`daemon/lib/common/{log.h,log.cpp,error.cpp,expected.h,error.h}`, `daemon/tests/privileged/exec_count_test.cpp`, `daemon/tests/unit/common_test.cpp`)만 `git add --chmod=-x`로 Git에 100644 기록. 원본 PRD PDF 2개는 커밋에서 제외(미추적 유지), 루트 `PRD.md`는 포함.
+- **Decision (2026-12-09):** 디스크 권한은 바꾸지 않고, 0777로 남아 있던 데몬 소스 7개(`daemon/lib/common/{log.h,log.cpp,error.cpp,expected.h,error.h}`, `daemon/tests/privileged/exec_count_test.cpp`, `daemon/tests/unit/common_test.cpp`)만 `git add --chmod=-x`로 Git에 100644 기록. (경로는 당시 경로 — 지금은 `src/daemon/…`, DEC-021) 원본 PRD PDF 2개는 커밋에서 제외(미추적 유지), 루트 `PRD.md`는 포함.
 - **Reason:** 사용자 결정. 실행 권한이 필요한 추적 파일 없음.
 - **Impact:** 체크포인트 커밋 `3b08f13`. 작업 사본에서 7개 파일은 `git status`에 모드 차이로 보일 수 있음(디스크 0777).
 - **Decided by:** 사용자
@@ -389,7 +390,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) gRPC `UNIMPLEMENTED`(ErrorInfo 없음) (B) `INVALID_ARGUMENT` (C) WATCH 즉시 구현.
 - **Decision:** A. 메시지 "WATCH sessions are not implemented in this build".
 - **Reason:** 잘못된 요청(B)으로 오인되지 않게 하고, WATCH 범위 결정 전까지 계약 reason을 새로 만들지 않는다.
-- **Impact:** `daemon/lib/session/registry.cpp`, `daemon/src/api/service.cpp`. WATCH 구현 시 제거.
+- **Impact:** `src/daemon/lib/session/registry.cpp`, `src/daemon/src/api/service.cpp`. WATCH 구현 시 제거.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** 검증됨(단위) — `RegistryTest.StartSessionValidatesRequest`.
@@ -404,7 +405,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
   - `processes` 테이블은 아직 만들지 않는다(ListProcesses 보류, DEC-004).
   - `config.toml`·`rules.toml` 로딩, retention, 알림 규칙은 이번 단계에 없다. 마스킹은 내장 패턴만.
 - **Reason:** 1단계 완료 기준(저장 → 대시보드 → 재조회)에 필요한 동작을 우선하고, 계약 보장(순서, 끊김 없음, 커밋 후 전달)은 유지한다.
-- **Impact:** `daemon/lib/session`, `daemon/lib/store`, `daemon/src/api`. NFR-PERF·SLOW_CONSUMER 테스트는 이후 단계.
+- **Impact:** `src/daemon/lib/session`, `src/daemon/lib/store`, `src/daemon/src/api`. NFR-PERF·SLOW_CONSUMER 테스트는 이후 단계.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** 일부 검증됨 — 단위·소켓 통합 테스트(스트림 끝까지 수신, 재조회). 실제 커널 → 레지스트리 경로는 특권 테스트 `ProcessProbeTest.RunSessionRecordsTheProcessTree` 통과(2026-12-09, 사용자 실행). 데몬 실제 기동·SIGINT 종료(exit 0) 사용자 확인.
@@ -415,7 +416,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) 인자 안에서도 단어 경계 뒤의 `--password|--token|--api-key|--secret` 값(`=값`, 공백 뒤 값)을 `***`로 바꾼다 (B) 인자 단위만.
 - **Decision (2026-12-09 사용자 확인):** A. 과다 마스킹 방향(예: 소문자 바로 뒤에 붙은 AWS 키도 마스킹)을 택한다. 경로·도메인·주소는 마스킹하지 않는다(PRD 6.4).
 - **Reason:** 보안 원칙(민감값 저장 금지)을 더 넓게 지키는 쪽. 기존 요구 예시 결과는 그대로.
-- **Impact:** `daemon/lib/enrich/strings.cpp`. 마스킹된 command_line은 셸 인용을 다시 하므로 원래 인용 형태와 다를 수 있다(예: `'--token=***'`).
+- **Impact:** `src/daemon/lib/enrich/strings.cpp`. 마스킹된 command_line은 셸 인용을 다시 하므로 원래 인용 형태와 다를 수 있다(예: `'--token=***'`).
 - **Decided by:** 사용자 (Claude 제안)
 - **Status:** 확인 대기
 - **Verification:** 검증됨 — 단위 `MaskArgv.*`, `MaskCommandLine.*`; 실제 커널 `ProcessProbeTest`(루트 argv의 스크립트 문자열, 하위 argv 모두 `--token=***`).
@@ -434,7 +435,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) C-3 추천안을 지금 추가(additive) (B) 이번 흐름에서는 생략: 소켓 연결 실패를 125로 처리하고 api_version 확인은 하지 않음.
 - **Decision (2026-12-09):** A. C-3 추천안을 additive로 추가: `rpc GetDaemonStatus(GetDaemonStatusRequest) returns (DaemonStatus)`, `DaemonStatus { string version = 1; string api_version = 2; int64 started_at_unix_ns = 3; int64 boot_time_unix_ns = 4; uint32 active_session_count = 5; bool tracing_available = 6; }`. active_session_count는 호출자 소유(root는 전체) ACTIVE 세션 수.
 - **Reason:** 사용자 결정. PRD의 `run` 순서(api_version 확인 → 125)와 대시보드 시각 변환을 따르기 위함.
-- **Impact:** `proto/agenttrace/v1/daemon.proto`, `daemon/src/api/service.*`, monitor `run`. DEC-004의 C-3은 이 항목으로 확정.
+- **Impact:** `src/proto/agenttrace/v1/daemon.proto`, `src/daemon/src/api/service.*`, monitor `run`(`src/monitor/cli/src/run.rs`). DEC-004의 C-3은 이 항목으로 확정.
 - **Decided by:** 사용자
 - **Status:** 확인 대기
 - **Verification:** 검증됨(단위) — `DaemonStatusCountsOwnActiveSessions`(api_test). CLI: 데몬 미실행 시 `run` exit 125, `daemon status` exit 3 확인. 실제 데몬과의 `run` 핸드셰이크는 사용자 실행 대기.
@@ -512,7 +513,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Options:** (A) `notify-send` 명령 호출(새 의존성 없음) (B) D-Bus crate 추가.
 - **Decision (2026-12-09):** A. 알림 호출 실패가 수집이나 대시보드 경고를 막지 않는다(실패 시 한 번 경고 후 계속). 호출 경로 검증과 실제 팝업 표시 여부는 따로 기록한다.
 - **Reason:** 사용자 결정.
-- **Impact:** monitor `run`·`monitor`.
+- **Impact:** monitor `run`(`src/monitor/cli/src/run.rs`)·`monitor`.
 - **Decided by:** 사용자
 - **Status:** 확인 대기
 - **Verification:** 검증 대기

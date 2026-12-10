@@ -28,6 +28,17 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
 아래 명령은 모두 개발 PC(WSL 2 Ubuntu 24.04)에서 실제로 실행해 확인한 것이다.
 `sudo`가 붙은 명령은 관리자 권한이 필요하다. 처음 한 번은 [Development environment](#development-environment)의 패키지 설치가 필요하다.
 
+0. 새 PC 준비 (한 번만). [Development environment](#development-environment)의 apt 패키지를 설치한 뒤, 대시보드 빌드 도구를 일반 권한으로 설치하고 제출 ZIP을 푼다:
+   ```sh
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.1
+   source ~/.cargo/env
+   rustup target add wasm32-unknown-unknown
+   cargo install dioxus-cli --version 0.7.11 --locked   # dx 명령
+   sudo apt-get install -y unzip
+   unzip agent-trace-<커밋>-source.zip && cd agent-trace-<커밋>
+   ```
+   검증 범위: 이 도구들(Rust 1.100.1, wasm32 target, dx 0.7.11)은 개발 PC에 이미 설치된 상태에서 빌드를 확인했다. 새 PC에서 위 설치 명령 자체를 처음부터 실행해 보지는 않았다. ZIP은 개발 PC에서 Python `zipfile`로 풀어 빌드를 재현했고 `unzip` 명령으로는 확인하지 않았다. `make`가 대시보드를 빌드할 때 `dx`가 dx와 dioxus 버전이 맞지 않는다는 경고를 낼 수 있다(dx 0.7.11, dioxus 0.7.10). 이 조합에서 빌드는 성공했다.
+
 1. 빌드 (일반 권한, 저장소 폴더에서):
    ```sh
    git submodule update --init --recursive
@@ -85,10 +96,24 @@ critical 경고가 생기면 데스크톱 알림(`notify-send`, 패키지 `libno
 |---|---|---|
 | 경고 규칙(무엇을 위험으로 볼지) | `src/packaging/rules.toml` (형식 설명이 파일 맨 위에 있다) | 데몬을 다시 시작. 빌드 불필요 |
 | 규칙 엔진(새 조건, 일치 방식) | `src/daemon/lib/rules/rules.cpp`, `rules.h`, 테스트 `src/daemon/tests/unit/rules_test.cpp` | `make`, `make test`, 데몬 재시작 |
-| 화면 문구·배치 | `src/monitor/dashboard/src/main.rs`(화면), `src/monitor/dashboard/src/format.rs`(문장), `src/monitor/dashboard/assets/style.css`(색) | `make`, 모니터 재시작, 브라우저 새로고침 |
+| 화면 문구·배치 | `src/monitor/dashboard/src/main.rs`(화면), `src/monitor/dashboard/src/format.rs`(문장), `src/monitor/dashboard/assets/style.css`(색) | `make`, 모니터 재시작, 브라우저에서 **Ctrl+Shift+R**(강력 새로고침: `dashboard_bg.wasm`은 이름에 해시가 없어 일반 새로고침으로는 예전 화면이 남을 수 있다) |
 | 경고 근거 판정(opened/read) | `src/monitor/server/src/evidence.rs` | `make`, `make test`, 모니터 재시작 |
 | 수집기(무엇을 관측할지) | `src/daemon/src/bpf/process.bpf.c`(커널 쪽), `src/daemon/lib/kernel_abi/kernel_events.h`(커널↔데몬 구조체), `src/daemon/src/probes/process_probe.cpp`(읽기), `src/daemon/lib/session/registry.cpp`(이벤트 생성) | `make`, `make build-tests`, `sudo make test-privileged`, 데몬 재시작 |
 | 데몬↔모니터 계약 | `src/proto/agenttrace/v1/daemon.proto` (필드 추가만 허용, DEC-004) | `make` |
+
+### 새 이벤트 종류를 추가할 때 (후속 개발)
+
+이 순서로 확인한다. 한 곳이라도 빠지면 이벤트가 저장되지 않거나 화면에 "unknown"으로 나온다.
+
+1. **계약** — `src/proto/agenttrace/v1/daemon.proto`의 `Event.body`에 메시지를 추가한다(필드 추가만, DEC-004).
+2. **수집** — `src/daemon/src/bpf/process.bpf.c`(훅) → `src/daemon/lib/kernel_abi/kernel_events.h`(커널↔데몬 구조체, 이벤트 번호) → `src/daemon/src/probes/process_probe.{h,cpp}`(분기) → `src/daemon/src/main.cpp`와 `src/daemon/tests/privileged/*_test.cpp`의 handler 연결.
+3. **저장** — `src/daemon/lib/session/registry.cpp`(Event 생성, 규칙 평가), `src/daemon/lib/store/store.cpp`(검색용 `type`·`path`·`domain` 열).
+4. **모니터 변환** — `src/monitor/server/src/convert.rs`(이벤트 이름, body → JSON).
+5. **화면** — `src/monitor/dashboard/src/format.rs`(한 줄 설명), `src/monitor/dashboard/src/main.rs`(Type 필터 목록). 확인은 Ctrl+Shift+R 후.
+
+시작점:
+- **WATCH**(`watch --pid`): `src/daemon/src/api/service.cpp`의 `StartSession`이 WATCH를 `UNIMPLEMENTED`로 돌려준다(DEC-024). 세션 멤버 등록은 `src/daemon/lib/session/registry.cpp`, 커널 쪽 멤버 표는 `src/daemon/src/bpf/process.bpf.c`의 `members` map, CLI 명령은 `src/monitor/cli/src/main.rs`(파일 첫 주석에 미구현 명령 목록).
+- **네트워크**(REQ-NET): 훅은 `src/daemon/src/bpf/process.bpf.c`에 추가, 이벤트 body는 계약 `src/proto/agenttrace/v1/daemon.proto`, 저장소에는 이미 `domain` 열이 있다(`src/daemon/lib/store/store.cpp`). 도메인 필터는 `src/monitor/dashboard/src/main.rs`의 Timeline 필터 옆에.
 
 ## 테스트 규칙 추가 예시
 
@@ -139,7 +164,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | Requirement | Status | Evidence / what is missing |
 |---|---|---|
 | REQ-SESS (RUN sessions), REQ-PROC (fork/exec/exit), REQ-STORE-1/3 (SQLite, masking) | verified | DEV_LOG 2026-12-09 "DEC-017 E2E" and 2026-12-10 runs: real `run` sessions, masking `--token=***`, exit code passed through, reopened after daemon restart |
-| REQ-SESS-4 `stop` (CLI and dashboard button) | verified for RUN via `agent-trace stop` | real session (daemon `7594263`): `run -- sh -c 'loop 20 × (write tick, cat notes.txt, sleep 1); exit 7'`, `stop` at tick 5 → status `stopped`, ended time = stop time, stored events stay at 682 while the command keeps running to tick 20; `run` waits and returns the command's exit code 7; a second `stop` also exits 0 (idempotent). Dashboard: "Stop session" opens a confirmation ("Only recording stops. The running program keeps running."); Cancel keeps the session active, Stop ends recording while the command keeps running (browser, merge `7ca7f15`). After upgrading, reload the dashboard with Ctrl+Shift+R once: `dashboard_bg.wasm` has no content hash and a browser may keep the old one |
+| REQ-SESS-4 `stop` (CLI and dashboard button) | verified for RUN via `agent-trace stop` | real session (daemon `7594263`): `run -- sh -c 'loop 20 × (write tick, cat notes.txt, sleep 1); exit 7'`, `stop` at tick 5 → status `stopped`, ended time = stop time, stored events stay at 682 while the command keeps running to tick 20; `run` waits and returns the command's exit code 7; a second `stop` also exits 0 (idempotent). Dashboard: "Stop session" opens a confirmation ("Only recording stops. The running program keeps running."); Cancel keeps the session active, Stop ends recording while the command keeps running (browser, merge `7ca7f15`). (first browser try stopped without the dialog because the old dashboard was cached; see the Ctrl+Shift+R tip under "바꾸고 싶을 때 어디서 시작하나") |
 | REQ-FILE-1 open/close with path, flags, result | verified for paths relative to the working directory or absolute; exception below | privileged tests `OpenOnlyAndReadAreRecordedAndAlerted`, `FailedOpensInTwoDirectoriesAreDistinguished` (ENOENT, EACCES, failed create; same relative path in two folders); browser: each failure shown with its folder and reason. **Exception (DEC-043):** a relative path is made absolute only with the working directory read at the call. When that base is unknown — a path relative to a directory fd (`openat(dirfd, …)`, `unlinkat(dirfd, …)`), or the directory could not be read — the path is not guessed: it is stored relative and shown as "relative path only; base directory unknown". Seen on a real kernel for the dir-fd case; the unreadable-directory case is unit-tested only |
 | REQ-FILE-2 per-handle read/write totals | verified | `FileProbeTest.ReadsAreAggregatedPerHandle`: 10 × 4096 B from 30 000 B → 10 calls, 40 960 requested, 30 000 actual |
 | REQ-FILE-3 create/unlink/rename/truncate | verified | privileged tests `ChangesAreRecordedOnce`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished`, `FailedOpensInTwoDirectoriesAreDistinguished` (8/8); browser: `rm target.txt` in two folders shown as two absolute paths; failed creates shown with folder and ENOENT |
@@ -168,7 +193,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | NFR-PERF-1/2/4, NFR-LOSS-1/2, NFR-STOR-1 | not verified | need benchmark/load tests, not run |
 | NFR measurements | not measured | |
 | CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
-| `make lint-daemon` | run, failing | clang-tidy-19 installed 2026-12-10: exit 2, 47 findings, mostly in code from earlier stages (`service.cpp` designated initializers, `main.cpp` headers and complexity); not fixed before the deadline (DEC-041) |
+| `make lint-daemon` | tool installed; lint failing | clang-tidy-19 19.1.1 installed 2026-12-10. `make lint-daemon`: exit 2, 47 findings, mostly in code from earlier stages (`service.cpp` designated initializers, `main.cpp` headers and complexity); not fixed before the deadline (DEC-041) |
 
 Where to continue (suggested order): REQ-NET, WATCH, then a desktop check of
 notifications. Open decisions waiting for the PRD author or
@@ -208,7 +233,9 @@ sudo apt-get install -y make g++ clang llvm clang-format clang-tidy clang-tidy-1
 ```
 
 `clang-tidy-19` is listed because clang-tidy 18 cannot parse libstdc++'s
-`<expected>` (DEC-006); it is not installed on the development machine.
+`<expected>` (DEC-006). Installed on the development machine on 2026-12-10
+(19.1.1). Installing it and passing lint are separate: `make lint-daemon`
+runs but fails (see below).
 
 Monitor toolchain (DEC-019), installed per user without sudo: Rust 1.100.1 via
 rustup with the `wasm32-unknown-unknown` target, and `dx` 0.7.11 (crate
@@ -232,18 +259,19 @@ Versions checked on the development machine:
 
 ## Build and test reference
 
-Run as a normal user in the repository. `make clean` … `make build-tests`:
-clean rebuild of commit `a01a38a`; lint and format checks: the same sources
-in the feature worktree (DEV_LOG 2026-12-10):
+Run as a normal user in the repository. Results below: the final submission
+ZIP unpacked into a new folder and built per this README (no `.git`, so no
+`make clean` needed), DEV_LOG 2026-12-10 last entry:
 
 ```sh
-make clean            # exit 0
+make clean            # exit 0 (in a git checkout)
 make                  # exit 0: build/daemon/agent-traced, build/monitor/agent-trace (dashboard embedded)
-make test             # exit 0: daemon 58 unit tests, monitor 20 Rust tests
+make test             # exit 0: daemon 64 unit tests, monitor 26 Rust tests
 make build-tests      # exit 0, also builds the privileged tests
 make lint-monitor     # exit 0 (clippy -D warnings)
 make -C src/monitor fmt-check   # exit 0
 make -C src/daemon fmt-check    # exit 0
+make lint-daemon      # clang-tidy-19 installed; exit 2, 47 findings (not fixed, DEC-041)
 ```
 
 With sudo (after `make build-tests`):

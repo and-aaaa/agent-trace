@@ -1,5 +1,7 @@
 # DEV_LOG
 
+> 경로 표기: 2026-12-09 소스 이동(DEC-021) 이전 항목의 `daemon/`·`monitor/`·`proto/` 경로는 당시 경로다. 지금은 모두 `src/` 아래에 있다.
+
 ## 2026-12-09 — 저장소·명세 확인, FEAT-001 초안 작성(중단), FEAT-000 준비
 
 ### 목표
@@ -681,3 +683,9 @@ Claude 확인(14:51): API `GET /api/sessions/…2f7e…` → 404 SESSION_NOT_FOU
 - REQ-BUILD-3(검토): `src/monitor/Cargo.lock` 417개 crate에 AI 서비스 crate 없음, 추적 소스·빌드 파일(문서 제외)에 AI 서비스 주소 없음.
 - PRD ID 정리: Pages 자동 게시는 REQ-DEMO-2(미구현), 릴리스는 REQ-BUILD-2(미구현), REQ-BUILD-3은 AI 의존성 없음(검토로 확인).
 - Copy path(`8208884`, `feature/010-copy-path`)는 최종 ZIP 재검증 시간이 부족해 합치지 않음.
+
+## 2026-12-10 — 독립 검수 결과와 최종 문서 정리
+
+- 독립 검수(사용자 측): `4c49813` 소스 ZIP을 새로 풀어 빌드, 일반 테스트 90개(데몬 64 + 모니터 26) 통과. ZIP에서 빌드한 CLI·모니터로 실제 `.env` 경고를 화면에서 확인. 이때 데몬은 이미 실행 중이던 기존 데몬을 사용했다 — ZIP에서 빌드한 데몬 자체를 실행한 검증은 아니다(ZIP 소스의 데몬 코드는 `3c56b72`와 같고, 그 커밋으로 특권 9/9와 실제 데몬 검증을 했다).
+- `d8adc11` ZIP: 새 폴더에 풀어 README대로 빌드·테스트(데몬 64, 모니터 26), lint-monitor·fmt-check 0, 체크아웃과 내용 동일.
+- 문서: README에 새 PC 준비(Rust·wasm32·dx 설치, ZIP 풀기, 검증 범위, dx/dioxus 버전 경고와 빌드 성공 조합), 최신 결과(테스트 수, clang-tidy-19 설치와 lint 실패 구분), 새 이벤트 추가 순서와 WATCH·네트워크 시작점, Ctrl+Shift+R 안내 위치 이동. DECISION 맨 앞 의뢰인용 요약, 현재 안내 경로를 `src/` 기준으로, DEC-022 구현·검증 반영(작성자 승인 대기는 그대로).

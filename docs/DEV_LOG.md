@@ -546,3 +546,5 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 특권 테스트(사용자 실행, 작업본 `29369a7`): 1/6 통과, 파일·프로세스 테스트 5개 실패. 로그(`/tmp/at-priv.log`): `prog 'on_unlink_enter': BPF program load failed: -E2BIG`, `BPF program is too large. Processed 1000001 insn` — 펼쳐 쓴 cwd 반복문(96 + 48회)이 검증기 한도를 넘어 객체 전체가 적재되지 않음. 수정: 두 반복문을 `bpf_loop` 콜백(`cwd_collect`, `cwd_write`)으로 바꿈(콜백은 한 번만 검증). 일반 권한 build-tests 0, test 60 통과, fmt-check 0.
 
 특권 테스트(작업본 `3095578`): exit 2. 로그: `on_unlink_enter` 적재 실패 `-EACCES`, `R7 unbounded memory access` — `cwd_write`의 `s->dentries[idx]`에서 범위 검사한 레지스터와 인덱싱한 레지스터가 달라 검증기가 범위를 모름. 수정: 깊이 64(2의 거듭제곱)로 바꾸고 인덱스를 `& 63`로 마스크, `barrier_var`로 컴파일러가 마스크를 없애지 못하게 함. 객체 디스어셈블에서 `cwd_collect`·`cwd_write`의 `&= 0x3f` 확인. 일반 권한 build-tests 0, test 60 통과, fmt-check 0.
+
+특권 테스트(작업본 `2047723`, 11:5x KST): exit 2, 3/6 실패. 로그: `on_unlink_enter` `-E2BIG`, `processed 1000001 insns`, 마지막 위치는 `cwd_write` 콜백의 반복(`goto pc-36`). 이 커널의 검증기는 `bpf_loop` 콜백도 반복마다 상태를 따라가며, 스택의 `w->off`·`w->n` 값이 매번 달라 상태가 수렴하지 않은 것으로 판단. 약속대로 cwd 읽기 수정은 마감 전 제출본에 넣지 않는다(제출본 `32a1fef` 유지). 남은 한계: 바로 끝나는 프로세스의 삭제·이름 변경 상대 경로는 상대 경로로 기록될 수 있다.

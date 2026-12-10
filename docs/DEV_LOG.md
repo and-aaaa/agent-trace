@@ -589,3 +589,16 @@ Claude(일반 권한, 가짜 파일): `/tmp/agent-trace-demo-two-dirs/project-a/
 1차(`c698adf`, 사용자 실행 12:33): BPF 적재 정상, 두 테스트 실행됨. 결과 코드(-2, -13, -2)는 맞음. 경로는 모두 상대 경로(`missing.txt -2` …), "not read" 진단 없음 → cwd 레코드가 오지 않았거나 쓰이지 않음. 데이터 경로(BPF 조건, 링 버퍼 분배, 테스트 핸들러, registry)는 코드상 맞음. 의심: 레코드를 보내기 전 경로 첫 글자를 `bpf_probe_read_user`로 읽는 단계(실패하면 조용히 건너뜀). 수정: 첫 글자 검사를 없애고 AT_FDCWD 기준 실패 open마다 cwd 레코드를 보냄(절대 경로면 사용자 공간이 무시). 임시 진단 로그 2개(`debug: cwd record …`, `debug: failed open without cwd …`) — 확인 후 제거.
 
 2차(`3ec6534`, 12:37): 여전히 실패. 진단: `debug: failed open without cwd …`만 있고 `debug: cwd record …`는 0건 → BPF가 cwd 레코드를 보내지 않음. 디스어셈블로 조건과 전송 코드는 확인. 원인: 커널 6.18 BTF에서 `do_sys_openat2`의 반환형은 `int`인데 fexit 프로그램이 `long ret`으로 읽어, `-2`가 상위 32비트 0인 양수(0xfffffffe)로 보임 → `ret < 0`이 항상 거짓. 결과 코드는 `(__s32)ret`로 잘라 저장해 맞았던 것. 수정: `int ret`. 임시 진단 로그 제거. 일반 권한 build-tests 0, test 61, fmt-check 0.
+
+3차(`73269a0`, 사용자 실행 12:40): `[  PASSED  ] 2 tests.` (FailedOpensInTwoDirectoriesAreDistinguished, ChangesAreRecordedOnce).
+
+## 2026-12-10 — 실패 경로·경고 제목·중복 알림: 특권 8/8, 실제 데몬, 브라우저 (작업본 `536507b`)
+
+화면: 실패한 open·변경에 `failed: EACCES (permission denied)`처럼 이유 이름, 기준 폴더를 모르는 상대 경로에 "(relative path only; base directory unknown)". 경고 제목(DEC-044): `secret-` 기본 규칙은 기존 제목, 그 밖은 "File access alert". 알림(DEC-042 승인): `monitor`는 run 세션을 알리지 않음 — 가짜 알림 프로그램으로 `monitor --port 8732` 실행 중 `run -- cat .env`(가짜 값): run 호출 1회, monitor 0회. 일반 권한: daemon test 61, monitor test·clippy 0.
+
+사용자 실행: `sudo apt-get install -y clang-tidy-19`(19.1.1), 작업본 `sudo make test-privileged` → `[  PASSED  ] 8 tests.` 데몬 `--rules /tmp/agent-trace-demo/my-rules.toml`(기본 9 + demo-notes) `--db /var/lib/agent-trace/failed-open-test.db` → `daemon status` `536507b`, 13:41:18 시작.
+
+Claude(일반 권한, 가짜 파일): `/tmp/agent-trace-demo-failed/project-{a,b}/locked.txt`(chmod 000) 후 `run -- sh -c 'for d in project-a project-b; do (cd $d; cat missing.txt; cat locked.txt; touch nodir/new.txt); done'` → 세션 `01a25e43-3804-7347-8bf7-8e465f680c8c`: open project-a/missing.txt -2, project-a/locked.txt -13, project-a/nodir/new.txt -2(+ create -2), project-b 같은 3건(+ create -2), 모두 절대 경로·서로 다른 PID. 브라우저(작업본 모니터 8731, Path 필터): 8줄, "failed: ENOENT (no such file)"/"failed: EACCES (permission denied)", 폴더 구분됨.
+`run -- sh -c 'cat .env > /dev/null; cat notes.txt > /dev/null'` → 세션 `01a25e43-3882-7581-8e63-3afbf895ddbd`, 2 alerts(1 critical). 브라우저: CRITICAL "Sensitive file read" `/tmp/agent-trace-demo/.env` 31 bytes, Why `secret-dotenv`; WARN "File access alert" `/tmp/agent-trace-demo/notes.txt` 35 bytes, Why `demo-notes: Demo: notes.txt in /tmp/agent-trace-demo opened for reading`. (8730의 제출본 모니터는 이전 빌드라 demo-notes도 "Sensitive file read" — 제목은 모니터 서버가 계산.) 알림: WSLg에 알림 서비스가 없어 경고 1줄 후 계속, exit 0(팝업 미표시, 실환경 대기).
+
+`make lint-daemon`(clang-tidy-19): exit 2, 47건. 미해결(DEC-041).

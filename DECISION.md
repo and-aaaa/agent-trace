@@ -79,14 +79,14 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-034 | OpenFile / ListOpenFiles (C-8) | 사용자 | 확인 대기 | 특권 테스트 통과, 화면 미검증 |
 | DEC-035 | 데스크톱 알림 구현 = `notify-send` 호출 | 사용자 | 확인 대기 | 검증 대기 |
 | DEC-036 | 일정: 13:30 기능 동결 취소, 검증된 제출본 분리 방식 | 사용자(일정) / Claude 가정(브랜치 방식) | 확인 대기 | — |
-| DEC-037 | `file_open` 규칙은 성공한 open에만 적용 | Claude 가정 | 결정 대기 | 단위·특권 테스트 통과 |
+| DEC-037 | `file_open` 규칙은 성공한 open에만 적용 | 사용자 승인(2026-12-10, 방향 유지) | 확정 | 단위·특권 테스트 통과 |
 | DEC-038 | 데몬 `--rules <path>` 옵션 | 사용자 승인(2026-12-10) | 확정 | 실제 데몬 시작 확인 |
 | DEC-039 | 경고 근거 계산과 "opened / read" 판정 위치 | Claude 가정 | 확인 대기 | 실제 데몬·브라우저 확인(2026-12-10) |
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
-| DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
+| DEC-041 | 로컬 lint 도구(clang-tidy-19) | 사용자(설치) | 실행함, 실패 | `make lint-daemon` exit 2, 47건 미해결 |
 | DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND`, run 세션은 run만 알림 | 사용자 승인(2026-12-10) | 확정 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
 | DEC-043 | 파일 변경 경로 절대화(호출 시점 cwd, 추정 금지), 생성 판정, truncate 훅 위치 | 사용자(추정 금지·구분 기준) + Claude 가정 | 확인 대기 | 작업본 특권 7/7, 브라우저 두 폴더 구분 |
-| DEC-044 | 경고 제목: `secret-` 기본 규칙은 "Sensitive file …", 그 밖은 "File access alert" | 사용자 + Claude 가정 | 확정(임시) | 단위 테스트 |
+| DEC-044 | 경고 제목: `secret-` 기본 규칙은 "Sensitive file …", 그 밖은 "File access alert" | 사용자 + Claude 가정 | 확정(임시) | 단위 테스트, 브라우저(.env는 Sensitive file read, demo-notes는 File access alert) |
 
 ---
 
@@ -505,8 +505,8 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decision:** A. 실패한 open은 이벤트로는 기록되지만(결과 `-errno`, 경로는 호출 인자 기준 best-effort) 경고는 없다.
 - **Reason:** 경고는 "실제로 무엇이 일어났는지"를 알려야 한다. 열지 못한 파일을 "민감 파일 열기"로 표시하면 사용자가 오해한다.
 - **Impact:** `src/daemon/lib/rules/rules.cpp`, 단위 테스트 `RulesMatch.AccessModes`, 특권 테스트 `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted`.
-- **Decided by:** Claude 가정
-- **Status:** 결정 대기
+- **Decided by:** Claude 가정 → 사용자 승인(2026-12-10: 실패한 열기는 기록하고 경고는 띄우지 않는 방향 유지)
+- **Status:** 확정
 - **Verification:** 단위 테스트 통과. 특권 테스트(사용자 실행, 2026-12-10)에서 없는 `.env` open이 `-ENOENT`로 기록되고 경고가 없음을 확인.
 
 ### DEC-038. 데몬 `--rules <path>` 옵션
@@ -550,7 +550,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decision:** 로컬에서는 C++ lint를 "미검증"으로 기록한다. 도구 설치(`sudo apt install clang-tidy-19`)는 사용자 결정 사항이다. 새 코드의 cognitive-complexity 같은 지적은 CI에서 실패할 수 있다.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
-- **Verification:** —
+- **Verification:** 사용자가 clang-tidy-19(19.1.1) 설치(2026-12-10 13시대). `make lint-daemon` exit 2, 지적 47건(대부분 이전 단계 코드). 마감 전 수정하지 않음 — 미해결로 남김.
 
 ### DEC-042. 알림 동작 세부와 `AGENT_TRACE_NOTIFY_SEND`
 - **Related Requirement:** REQ-ALERT-5, DEC-035.
@@ -579,4 +579,4 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Impact:** `src/monitor/server/src/evidence.rs`, README "테스트 규칙 추가 예시".
 - **Decided by:** 사용자(중립 제목, 임시 방식 허용) + Claude 가정(접두사 기준)
 - **Status:** 확정(임시)
-- **Verification:** 단위 테스트 `user_rules_get_a_neutral_title`. 브라우저: 검증 대기.
+- **Verification:** 단위 테스트 `user_rules_get_a_neutral_title`. 브라우저(작업본 `536507b`, 2026-12-10 13:43): `.env` 카드 "Sensitive file read" + `secret-dotenv`, `notes.txt` 카드 "File access alert" + `demo-notes: Demo: notes.txt …`.

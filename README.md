@@ -132,15 +132,15 @@ apart; out-of-scope actions not mistaken for "clean").
 | Requirement | Status | Evidence / what is missing |
 |---|---|---|
 | REQ-SESS (RUN sessions), REQ-PROC (fork/exec/exit), REQ-STORE-1/3 (SQLite, masking) | verified | DEV_LOG 2026-12-09 "DEC-017 E2E" and 2026-12-10 runs: real `run` sessions, masking `--token=***`, exit code passed through, reopened after daemon restart |
-| REQ-FILE-1 open/close with path, flags, result | verified (existing and missing files) | privileged test `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted`; permission-denied (EACCES) not tested |
+| REQ-FILE-1 open/close with path, flags, result | verified (existing, missing, permission denied) | privileged tests `OpenOnlyAndReadAreRecordedAndAlerted`, `FailedOpensInTwoDirectoriesAreDistinguished` (ENOENT, EACCES, failed create; same relative path in two folders); browser: each failure shown with its folder and reason. A failed open's relative path is joined only with the directory read at the call; otherwise it is shown as "relative path only; base directory unknown" (unit-tested, not reproduced on a real kernel) |
 | REQ-FILE-2 per-handle read/write totals | verified | `FileProbeTest.ReadsAreAggregatedPerHandle`: 10 × 4096 B from 30 000 B → 10 calls, 40 960 requested, 30 000 actual |
-| REQ-FILE-3 create/unlink/rename/truncate | implemented | privileged tests `ChangesAreRecordedOnce`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished` (worktree 7/7); browser: `rm target.txt` in two folders shown as two absolute paths |
+| REQ-FILE-3 create/unlink/rename/truncate | verified | privileged tests `ChangesAreRecordedOnce`, `SameRelativeDeleteInTwoDirectoriesIsDistinguished`, `FailedOpensInTwoDirectoriesAreDistinguished` (8/8); browser: `rm target.txt` in two folders shown as two absolute paths; failed creates shown with folder and ENOENT |
 | REQ-FILE-4 Open Files | verified in the daemon; dashboard view not checked in a browser | `FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen`; files open before a session (WATCH) not covered |
 | REQ-FILE-5 covered I/O calls | verified for read/readv; listed below | not covered: mmap, sendfile, splice, io_uring |
 | REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; `/etc/agent-trace/rules.toml` default path not exercised (tests used `--rules`, DEC-038) |
 | REQ-ALERT-3 evaluated before storage, stored with the event | verified | real `run` sessions: alerts stored, shown, and shown again after restart; two-rule case unit-tested |
 | REQ-ALERT-4 default rules | file rules verified for `.env`; others unit-tested | `RulesDefault.PackagedRulesParse`; `docker.sock` rule loads but cannot fire (unix_connect not collected) |
-| REQ-ALERT-5 desktop notifications | call path verified; popup not shown on WSL | `run` and `monitor` call `notify-send` once per critical alert; without a notification service they print one warning and continue (DEV_LOG 2026-12-10). WSLg has no `org.freedesktop.Notifications` service, so no popup appears there; check on a Linux desktop. Dashboard link in the notification assumes port 8730 |
+| REQ-ALERT-5 desktop notifications | call path verified; popup not shown on WSL | `run` calls `notify-send` once per critical alert of its session and `monitor` does not repeat run sessions (fake notifier: run 1 call, monitor 0); without a notification service they print one warning and continue (DEV_LOG 2026-12-10). WSLg has no `org.freedesktop.Notifications` service, so no popup appears there; check on a Linux desktop. Dashboard link in the notification assumes port 8730 |
 | REQ-DASH-1/2/3 list, timeline, filters | verified (list, timeline); filters unit-tested | filter controls and dark theme not checked in a browser |
 | REQ-DASH-4 Open Files view | built, not checked in a browser | |
 | REQ-DASH-5 severity highlight, loss marker | alert highlight verified (critical, warn) | loss marker only unit/visual with fake data |
@@ -150,7 +150,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | REQ-DEMO, REQ-BUILD-2/3 (Pages, Releases) | not implemented | no push or deployment was approved (DEC-032) |
 | NFR measurements | not measured | |
 | CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
-| `make lint-daemon` | not passing locally | needs clang-tidy-19, not installed (DEC-006, DEC-041) |
+| `make lint-daemon` | run, failing | clang-tidy-19 installed 2026-12-10: exit 2, 47 findings, mostly in code from earlier stages (`service.cpp` designated initializers, `main.cpp` headers and complexity); not fixed before the deadline (DEC-041) |
 
 Where to continue (suggested order): REQ-NET, WATCH, then a desktop check of
 notifications. Open decisions waiting for the PRD author or

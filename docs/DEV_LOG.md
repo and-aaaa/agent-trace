@@ -532,3 +532,13 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 수정(브랜치 `feature/004-file-changes`): ftruncate 진입에서 `task->files->fdt->fd[fd]`로 struct file 주소를 읽어 레코드에 넣고, 사용자 공간은 그 주소로 핸들을 찾는다(없으면 `/proc/<pid>/fd`). 단위 테스트에 같은 fd의 두 핸들, 특권 테스트에 mmap 후 close → 같은 fd 재사용 → ftruncate 단계 추가. 일반 권한: build-tests 0, test 59 통과, fmt-check 0. 제출 브랜치는 수정 검증 전까지 `771db1d`에 둔다.
 
 특권 테스트(사용자 실행, 작업본 `1ee82c3`): `[  PASSED  ] 6 tests.` — ChangesAreRecordedOnce OK (103 ms, mmap 후 같은 fd 재사용 단계 포함).
+
+## 2026-12-10 — FILE-3 실제 데몬 재확인(제출 빌드 `32a1fef`)과 상대 경로 버그
+
+실행 중인 데몬 확인: `daemon status` → `version 32a1fef-dirty`(작업본 바이너리는 `1ee82c3` 빌드라 이 버전은 제출 사본 빌드뿐), 프로세스 `build/daemon/agent-traced --rules src/packaging/rules.toml --db /var/lib/agent-trace/alerts-test.db` 11:27:29 시작, 바이너리 빌드 11:23:52.
+
+같은 가짜 파일 실행(세션 `01a25dc7-b50e-763e-8f75-970510d417d2`, 452 events, exit 0): truncate 경로가 `/tmp/agent-trace-demo-changes/archive/notes-old.txt`로 정상(ftruncate 수정 확인). 새 버그: `rm`/`rmdir`의 경로 3건이 `archive/notes-old.txt`, `archive`, `missing.txt`처럼 상대 경로로 기록됨. 원인: 사용자 공간이 `/proc/<pid>/cwd`로 절대화하는데, `rm`처럼 바로 끝나는 프로세스는 이벤트 처리 시점에 이미 없어 읽기 실패(지난 실행의 절대 경로는 타이밍 덕).
+
+수정(작업본): 상대 경로이고 dfd가 AT_FDCWD일 때 BPF가 호출 시점에 `task->fs->pwd`에서 dentry를 거슬러 올라가며(마운트 경계 포함, 깊이 48) cwd를 읽어 레코드에 넣는다. 사용자 공간은 이 값을 우선하고, 불완전하면 `/proc`로 대체. 단위 테스트 `FileChangeUsesTheProbeWorkingDirectory` 추가(60 tests 통과), build-tests 0, fmt-check 0.
+
+남은 한계: 실패한 open(파일 생성 실패 포함)의 상대 경로는 여전히 `/proc/<pid>/cwd`로 절대화(기존 방식) — 바로 끝나는 프로세스면 상대 경로로 남을 수 있다.

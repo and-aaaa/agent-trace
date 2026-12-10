@@ -111,6 +111,7 @@ enum at_change_op {
 };
 
 #define AT_FDCWD_VALUE (-100)
+#define AT_CWD_NAME_MAX 256 /* NAME_MAX + 1: slack after cwd for the last name */
 
 struct at_file_change {
   struct at_event_header header;
@@ -124,10 +125,15 @@ struct at_file_change {
   __u8 is_directory; /* mkdir, rmdir */
   __u8 path_truncated;
   __u8 new_path_truncated;
-  __u8 pad;
+  __u8 cwd_truncated; /* 1 if cwd is incomplete (too long or too deep) */
+  __u32 cwd_len;      /* bytes in cwd without NUL, 0 if not read */
+  __u32 pad2;
   __u64 file; /* ftruncate: struct file address of fd (matches at_file_open.file), 0 if unknown */
   char path[AT_PATH_MAX];     /* as passed to the syscall (may be relative) */
   char new_path[AT_PATH_MAX]; /* rename only */
+  /* Working directory at the call, read when a path is relative to it: the
+   * process may have exited before user space could read /proc/<pid>/cwd. */
+  char cwd[AT_PATH_MAX + AT_CWD_NAME_MAX];
 };
 
 #endif /* AGENTTRACE_KERNEL_ABI_KERNEL_EVENTS_H */

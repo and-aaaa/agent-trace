@@ -299,6 +299,30 @@ TEST_F(RegistryFileTest, FileChanges) {
   EXPECT_EQ(changes[4].path(), "/srv/new.txt");  // fd 3 of this process
 }
 
+// The working directory read by the probe wins over /proc, which may be
+// gone or changed by the time the record is handled.
+TEST_F(RegistryFileTest, FileChangeUsesTheProbeWorkingDirectory) {
+  start();
+  auto record =
+      file_change_record(1, kRootPid, kRootStartNs, 3000, AT_CHANGE_UNLINK, "a.txt", "", 0);
+  const std::string cwd = "/probe/dir";
+  cwd.copy(record.cwd, sizeof(record.cwd) - 1);
+  record.cwd_len = static_cast<std::uint32_t>(cwd.size());
+  registry_.on_file_change(record);
+  auto truncated = record;
+  truncated.cwd_truncated = 1;  // incomplete: fall back to /proc
+  registry_.on_file_change(truncated);
+  std::vector<std::string> paths;
+  for (const v1::Event& e : events()) {
+    if (e.has_file_change()) {
+      paths.push_back(e.file_change().path());
+    }
+  }
+  ASSERT_EQ(paths.size(), 2U);
+  EXPECT_EQ(paths[0], "/probe/dir/a.txt");
+  EXPECT_EQ(paths[1], "/home/demo/project/a.txt");
+}
+
 // Without a rule file no alerts are attached (alerts disabled).
 TEST(RegistryNoRules, NoAlerts) {
   testing::FakeKernel kernel;

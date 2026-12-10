@@ -493,6 +493,96 @@ static __always_inline __u32 read_filename(char *buf, __u32 size, struct filenam
   return n > 0 ? (__u32)n : 0;
 }
 
+#define AT_CWD_DEPTH 48
+
+struct cwd_scratch {
+  __u64 dentries[AT_CWD_DEPTH];
+};
+
+struct {
+  __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct cwd_scratch);
+} cwd_scratch SEC(".maps");
+
+// Writes the current working directory into p->cwd by walking dentries up
+// to the root, crossing mounts. Called only when a path argument is
+// relative to the working directory.
+static __always_inline void read_cwd(struct at_file_change *p) {
+  __u32 zero = 0;
+  struct cwd_scratch *s = bpf_map_lookup_elem(&cwd_scratch, &zero);
+  if (!s) {
+    return;
+  }
+  struct task_struct *task = bpf_get_current_task_btf();
+  struct dentry *d = BPF_CORE_READ(task, fs, pwd.dentry);
+  struct vfsmount *vm = BPF_CORE_READ(task, fs, pwd.mnt);
+  struct mount *m = (struct mount *)((char *)vm - bpf_core_field_offset(struct mount, mnt));
+  __u32 n = 0;
+  __u8 complete = 0;
+  for (int i = 0; i < AT_CWD_DEPTH * 2; i++) {
+    struct dentry *root = BPF_CORE_READ(m, mnt.mnt_root);
+    if (d == root) {
+      struct mount *parent_mount = BPF_CORE_READ(m, mnt_parent);
+      if (parent_mount == m) {
+        complete = 1;
+        break;
+      }
+      d = BPF_CORE_READ(m, mnt_mountpoint);
+      m = parent_mount;
+      continue;
+    }
+    struct dentry *parent = BPF_CORE_READ(d, d_parent);
+    if (parent == d) {
+      complete = 1;
+      break;
+    }
+    if (n >= AT_CWD_DEPTH) {
+      break;
+    }
+    s->dentries[n] = (__u64)d;
+    n++;
+    d = parent;
+  }
+  __u32 off = 0;
+  for (int j = 0; j < AT_CWD_DEPTH; j++) {
+    if ((__u32)j >= n) {
+      break;
+    }
+    __u32 idx = n - 1 - (__u32)j;
+    if (idx >= AT_CWD_DEPTH || off >= AT_PATH_MAX) {
+      complete = 0;
+      break;
+    }
+    struct dentry *cur = (struct dentry *)s->dentries[idx];
+    p->cwd[off & (AT_PATH_MAX - 1)] = '/';
+    off++;
+    const unsigned char *name = BPF_CORE_READ(cur, d_name.name);
+    long r = bpf_probe_read_kernel_str(&p->cwd[off & (AT_PATH_MAX - 1)], AT_CWD_NAME_MAX, name);
+    if (r <= 0) {
+      complete = 0;
+      break;
+    }
+    off += (__u32)r - 1;
+  }
+  if (n == 0) {
+    p->cwd[0] = '/';
+    off = 1;
+  }
+  if (off >= AT_PATH_MAX) {
+    off = AT_PATH_MAX - 1;
+    complete = 0;
+  }
+  p->cwd[off & (AT_PATH_MAX - 1)] = 0;
+  p->cwd_len = off;
+  p->cwd_truncated = complete ? 0 : 1;
+}
+
+static __always_inline int needs_cwd(const char *path, __u32 len, int dfd) {
+  return dfd == AT_FDCWD_VALUE && len > 1 && path[0] != '/';
+}
+
 static __always_inline int change_end(long ret) {
   __u64 id = bpf_get_current_pid_tgid();
   struct at_file_change *p = bpf_map_lookup_elem(&pending_changes, &id);
@@ -525,6 +615,9 @@ int BPF_PROG(on_unlink_enter, int dfd, struct filename *name) {
   struct at_file_change *p = change_begin(AT_CHANGE_UNLINK, 0, dfd);
   if (p) {
     p->path_len = read_filename(p->path, sizeof(p->path), name, &p->path_truncated);
+    if (needs_cwd(p->path, p->path_len, dfd)) {
+      read_cwd(p);
+    }
   }
   return 0;
 }
@@ -537,6 +630,9 @@ int BPF_PROG(on_rmdir_enter, int dfd, struct filename *name) {
   struct at_file_change *p = change_begin(AT_CHANGE_UNLINK, 1, dfd);
   if (p) {
     p->path_len = read_filename(p->path, sizeof(p->path), name, &p->path_truncated);
+    if (needs_cwd(p->path, p->path_len, dfd)) {
+      read_cwd(p);
+    }
   }
   return 0;
 }
@@ -549,6 +645,9 @@ int BPF_PROG(on_mkdir_enter, int dfd, struct filename *name, umode_t mode) {
   struct at_file_change *p = change_begin(AT_CHANGE_CREATE, 1, dfd);
   if (p) {
     p->path_len = read_filename(p->path, sizeof(p->path), name, &p->path_truncated);
+    if (needs_cwd(p->path, p->path_len, dfd)) {
+      read_cwd(p);
+    }
   }
   return 0;
 }
@@ -566,6 +665,10 @@ int BPF_PROG(on_rename_enter, int olddfd, struct filename *from, int newdfd, str
     p->path_len = read_filename(p->path, sizeof(p->path), from, &p->path_truncated);
     p->new_path_len = read_filename(p->new_path, sizeof(p->new_path), to, &p->new_path_truncated);
     p->new_dfd = newdfd;
+    if (needs_cwd(p->path, p->path_len, olddfd) ||
+        needs_cwd(p->new_path, p->new_path_len, newdfd)) {
+      read_cwd(p);
+    }
   }
   return 0;
 }
@@ -588,6 +691,9 @@ int BPF_PROG(on_truncate_enter, const struct pt_regs *regs) {
     long n = bpf_probe_read_user_str(p->path, sizeof(p->path), pathname);
     p->path_len = n > 0 ? (__u32)n : 0;
     p->path_truncated = n == sizeof(p->path) ? 1 : 0;
+    if (needs_cwd(p->path, p->path_len, AT_FDCWD_VALUE)) {
+      read_cwd(p);
+    }
   }
   return 0;
 }

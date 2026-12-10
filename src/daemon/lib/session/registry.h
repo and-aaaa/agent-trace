@@ -187,7 +187,9 @@ class Registry {
   void attach_alerts(Active& active, v1::Event& event);
   // Absolute form of a syscall path argument: relative paths are joined with
   // the process's working directory when dfd is AT_FDCWD.
-  [[nodiscard]] std::string absolute(std::uint32_t pid, std::string path, std::int32_t dfd);
+  // cwd: the working directory read by the probe at the call, else empty.
+  [[nodiscard]] std::string absolute(std::uint32_t pid, std::string path, std::int32_t dfd,
+                                     std::string_view cwd = {});
 
   Kernel& kernel_;
   ProcFs& procfs_;

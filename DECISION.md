@@ -85,6 +85,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
 | DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
 | DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND` | Claude 가정 | 확인 대기 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
+| DEC-043 | 파일 변경 경로 절대화, 생성 판정, truncate 훅 위치 | Claude 가정 | 확인 대기 | 작업본 특권 테스트 6/6 |
 
 ---
 
@@ -559,3 +560,13 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
 - **Verification:** 실제 데몬으로 실패 경고·호출 인자·monitor 경로 확인(DEV_LOG 2026-12-10). 실제 팝업: WSLg 세션 버스에 `org.freedesktop.Notifications`가 없어 notify-send 단독으로도 exit 1(ServiceUnknown). 실환경 검증 대기.
+
+### DEC-043. 파일 변경 경로와 생성 판정
+- **Related Requirement:** REQ-FILE-3.
+- **Issue:** 삭제·이름 변경 훅에서는 `bpf_d_path`를 쓸 수 없어 시스템 호출 인자(상대 경로일 수 있음)만 얻는다. 무엇을 "생성"으로 볼지(이미 있던 파일의 `O_CREAT` open, 실패한 생성)도 PRD에 없다.
+- **Decision (Claude 가정):** 경로는 인자를 프로세스 cwd로 절대화한다(디렉터리 fd 기준 상대 경로는 그대로 둔다). 생성은 open이 실제로 파일을 만든 경우(`FMODE_CREATED`)와 `mkdir`이고, 실패한 `O_CREAT` open·mkdir는 결과 코드와 함께 실패한 생성으로 기록한다. 이미 있던 파일을 `O_CREAT`로 연 것은 생성이 아니다. truncate/ftruncate는 x86_64 시스템 호출 진입점에 훅한다(내부 함수가 인라인되어 누락됨, DEV_LOG).
+- **Impact:** `process.bpf.c`, `registry.cpp`, README "Not recorded by this build".
+- **Decided by:** Claude 가정
+- **Status:** 확인 대기
+- **Verification:** 작업본 특권 테스트 `ChangesAreRecordedOnce` 통과(6/6, `b18d893`).
+

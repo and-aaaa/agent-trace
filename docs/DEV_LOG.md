@@ -506,3 +506,17 @@ RUN ② 읽기: `agent-trace run -- cat .env`
 구분해 기록:
 - 알림 호출(agent-trace → notify-send): 확인됨. 실패 시 1회 경고 후 수집·경고 저장·종료 코드 영향 없음.
 - 실제 화면 팝업: 이 WSL 환경에서 표시 불가. 세션 버스에 알림 서비스(`org.freedesktop.Notifications`)가 없어 notify-send 단독으로도 실패. agent-trace와 무관한 환경 제약. 알림 서비스가 있는 Linux 데스크톱에서 실환경 검증 대기(DEC-032).
+
+## 2026-12-10 — 파일 생성·삭제·이름 변경·잘라내기(REQ-FILE-3) (브랜치 `feature/004-file-changes`)
+
+구현: `process.bpf.c`에 fentry/fexit — `do_unlinkat`, `do_rmdir`, `do_mkdirat`, `do_renameat2`, `__x64_sys_truncate`, `__x64_sys_ftruncate`. 경로는 진입 시 `struct filename`에서 복사, 결과는 exit에서. `open`으로 만든 파일은 `FMODE_CREATED`로, 실패한 `O_CREAT` open은 실패한 생성으로 기록(`registry.cpp`). 상대 경로는 cwd로 절대화(dfd가 AT_FDCWD가 아니면 그대로, DEC-043). ftruncate 경로는 세션의 열린 핸들, 없으면 `/proc/<pid>/fd`. 대시보드: 필터 "File change", 기록 범위 안내 수정.
+
+일반 권한: `build-tests` 0, `make -C src/daemon test` 59 tests 통과(`RegistryFileTest.FileChanges` 추가), `fmt-check` 0, 모니터 빌드·테스트 23·clippy 0.
+
+특권 테스트(사용자 실행, 작업본):
+1. `d41828d`: 5/6 — `ChangesAreRecordedOnce`에서 기대 11건 중 10건. 진단 출력을 넣어 다시 실행 → 잘라내기 2건 중 1건 누락(생성·삭제·이름 변경·실패 결과는 모두 일치, `FMODE_CREATED` 값 정상).
+2. 원인: `do_sys_truncate`/`do_sys_ftruncate`는 BTF에 있지만 한 시스템 호출 경로에 인라인되어 훅이 호출되지 않음. 수정: `__x64_sys_truncate`/`__x64_sys_ftruncate` 진입점에 훅. 테스트에 `unlinkat`/`renameat`/`mkdirat` 경로 추가.
+3. `b18d893`: `[  PASSED  ] 6 tests.` (ChangesAreRecordedOnce 719 ms)
+
+한계: x86_64 전용 진입점(다른 아키텍처는 미지원), 32비트 호환 시스템 호출 미기록. 미확인: 브라우저 표시, 제출 사본 특권 테스트.
+

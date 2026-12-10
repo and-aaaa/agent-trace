@@ -59,7 +59,7 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
 
 critical 경고가 생기면 `run`과 `monitor`가 데스크톱 알림(`notify-send`, 패키지 `libnotify-bin`)을 띄우려고 한다. 알림을 띄울 수 없는 환경(WSL 포함)에서는 `warning: desktop notifications are unavailable (…)` 한 줄을 출력하고 그대로 계속한다. 이 경고는 정상이며 기록과 대시보드 경고에는 영향이 없다.
 
-화면 위쪽 "What this record covers — and what it does not"에 이 빌드가 기록하지 않는 것(네트워크, 파일 생성·삭제 등)이 적혀 있다. **경고가 0건이라고 위험한 일이 없었다는 뜻은 아니다.** 규칙 파일 없이 데몬을 켜면 시작할 때 `risk alerts are disabled`가 출력되고 경고가 만들어지지 않는다.
+화면 위쪽 "What this record covers — and what it does not"에 이 빌드가 기록하지 않는 것(네트워크, 메모리 매핑으로 옮긴 파일 데이터 등)이 적혀 있다. **경고가 0건이라고 위험한 일이 없었다는 뜻은 아니다.** 규칙 파일 없이 데몬을 켜면 시작할 때 `risk alerts are disabled`가 출력되고 경고가 만들어지지 않는다.
 
 ## 이벤트 한 건이 화면에 뜨기까지
 
@@ -134,7 +134,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | REQ-SESS (RUN sessions), REQ-PROC (fork/exec/exit), REQ-STORE-1/3 (SQLite, masking) | verified | DEV_LOG 2026-12-09 "DEC-017 E2E" and 2026-12-10 runs: real `run` sessions, masking `--token=***`, exit code passed through, reopened after daemon restart |
 | REQ-FILE-1 open/close with path, flags, result | verified (existing and missing files) | privileged test `FileProbeTest.OpenOnlyAndReadAreRecordedAndAlerted`; permission-denied (EACCES) not tested |
 | REQ-FILE-2 per-handle read/write totals | verified | `FileProbeTest.ReadsAreAggregatedPerHandle`: 10 × 4096 B from 30 000 B → 10 calls, 40 960 requested, 30 000 actual |
-| REQ-FILE-3 create/unlink/rename/truncate | not implemented | proto body `FileChange` exists (DEC-029), no collection |
+| REQ-FILE-3 create/unlink/rename/truncate | implemented | privileged test `ChangesAreRecordedOnce` (11 changes incl. failures, worktree 6/6); browser not yet checked |
 | REQ-FILE-4 Open Files | verified in the daemon; dashboard view not checked in a browser | `FileProbeTest.OpenFilesListsAFileOnlyWhileItIsOpen`; files open before a session (WATCH) not covered |
 | REQ-FILE-5 covered I/O calls | verified for read/readv; listed below | not covered: mmap, sendfile, splice, io_uring |
 | REQ-ALERT-1/2 rules file, invalid file stops start | verified | DEV_LOG 2026-12-10: `file:line: reason`, exit 1; missing file → "risk alerts are disabled"; `/etc/agent-trace/rules.toml` default path not exercised (tests used `--rules`, DEC-038) |
@@ -152,8 +152,7 @@ apart; out-of-scope actions not mistaken for "clean").
 | CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
 | `make lint-daemon` | not passing locally | needs clang-tidy-19, not installed (DEC-006, DEC-041) |
 
-Where to continue (suggested order): REQ-FILE-3 change events
-(`process.bpf.c` + `registry.cpp`), REQ-NET, WATCH, then a desktop check of
+Where to continue (suggested order): REQ-NET, WATCH, then a desktop check of
 notifications. Open decisions waiting for the PRD author or
 the user are marked "결정 대기" in `DECISION.md`.
 
@@ -255,7 +254,8 @@ path to keep an older database untouched.
 
 ## Not recorded by this build
 
-Network activity; file creation, deletion, rename and truncation; data moved
-by memory mapping, `sendfile`, `splice`, or `io_uring` (REQ-FILE-5). Reads by
+Network activity; data moved by memory mapping, `sendfile`, `splice`, or `io_uring` (REQ-FILE-5). Reads by
 a child process through an inherited file descriptor count toward the handle
-of the process that opened it (DEC-039).
+of the process that opened it (DEC-039). File change paths are the syscall
+arguments made absolute with the working directory; a path relative to a
+directory fd other than the working directory stays relative (DEC-043).

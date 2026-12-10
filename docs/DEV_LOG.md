@@ -563,3 +563,5 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 다음 수정: (1) d_path처럼 프로세스 루트(`fs->root`)에 닿으면 멈춤 — 기존 종료 조건 "마운트의 부모가 자기 자신"은 6.18에서 성립하지 않을 수 있음(부모가 NULL인 경우도 종료로 처리). (2) 진단: 레코드에 `cwd_status`(1 정상, 2 맵 조회 실패, 3 루트 미도달, 4 이름 쓰기 실패, 5 너무 김)와 `cwd_depth`, 실패 시 데몬 경고 로그. 일반 권한 build-tests 0, test 60, fmt-check 0.
 
 특권 테스트 2개(`89e8524`, 12:10): 실패, 그러나 진단으로 원인 특정 — 모든 변경이 `status 4, depth 2`: 루트 도달(깊이 2 = tmp/agent-trace-file-test.X, 정확)은 성공, 이름 쓰기 단계 실패. 원인: 쓰기 `bpf_loop`를 고정 64회로 돌리며 index >= n(이미 다 씀)을 실패로 표시한 코드 실수. 수정: index >= n이면 정상 종료.
+
+특권 테스트 2개(`cc03c00`, 사용자 실행): `exit=0`, `[  PASSED  ] 2 tests.` — ChangesAreRecordedOnce(상대 경로 인자 → 절대 경로)와 SameRelativeDeleteInTwoDirectoriesIsDistinguished(project-a/target.txt, project-b/target.txt 구분) 통과. 진단 경고 없음. 4번째 접근(맵에 둔 걷기 상태 + fs->root 종료)이 커널 6.18에서 동작 확인.

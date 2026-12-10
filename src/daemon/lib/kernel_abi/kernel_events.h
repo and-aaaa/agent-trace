@@ -111,6 +111,16 @@ enum at_change_op {
 };
 
 #define AT_FDCWD_VALUE (-100)
+
+/* How reading the working directory ended (diagnostics). */
+enum at_cwd_status {
+  AT_CWD_NOT_READ = 0, /* the paths needed no working directory */
+  AT_CWD_OK = 1,
+  AT_CWD_NO_SCRATCH = 2, /* per-CPU map lookup failed */
+  AT_CWD_NOT_DONE = 3,   /* the root was not reached within the step limit */
+  AT_CWD_WRITE_FAILED = 4,
+  AT_CWD_TOO_LONG = 5,
+};
 #define AT_CWD_NAME_MAX 256 /* NAME_MAX + 1: slack after cwd for the last name */
 
 struct at_file_change {
@@ -127,7 +137,8 @@ struct at_file_change {
   __u8 new_path_truncated;
   __u8 cwd_truncated; /* 1 if cwd is incomplete (too long or too deep) */
   __u32 cwd_len;      /* bytes in cwd without NUL, 0 if not read */
-  __u32 pad2;
+  __u16 cwd_status;   /* enum at_cwd_status (diagnostics) */
+  __u16 cwd_depth;    /* path components collected */
   __u64 file; /* ftruncate: struct file address of fd (matches at_file_open.file), 0 if unknown */
   char path[AT_PATH_MAX];     /* as passed to the syscall (may be relative) */
   char new_path[AT_PATH_MAX]; /* rename only */

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <string_view>
 
+#include "common/log.h"
 #include "enrich/strings.h"
 
 namespace agenttrace::session {
@@ -386,6 +387,11 @@ void Registry::on_file_change(const at_file_change& record) {
   const std::string_view cwd = record.cwd_truncated != 0
                                    ? std::string_view()
                                    : bounded(record.cwd, record.cwd_len, sizeof(record.cwd));
+  if (record.cwd_status > AT_CWD_OK) {
+    log_warn("file change: working directory not read (status " +
+             std::to_string(record.cwd_status) + ", depth " + std::to_string(record.cwd_depth) +
+             "); path kept relative");
+  }
   std::string path =
       absolute(std::string(bounded(record.path, path_len, AT_PATH_MAX)), record.dfd, cwd);
   std::string new_path = record.op == AT_CHANGE_RENAME

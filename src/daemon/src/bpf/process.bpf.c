@@ -501,8 +501,10 @@ static __always_inline __u32 read_filename(char *buf, __u32 size, struct filenam
 // stack state (open-coded and stack-state walks were rejected with E2BIG).
 struct cwd_walk {
   __u64 dentries[AT_CWD_DEPTH];
-  __u64 dentry;  // current dentry
-  __u64 mount;   // current struct mount
+  __u64 dentry;       // current dentry
+  __u64 mount;        // current struct mount
+  __u64 root_dentry;  // the process's root (fs->root), where d_path stops
+  __u64 root_mount;
   __u32 n;       // dentries collected
   __u32 off;     // bytes written to cwd
   __u32 done;    // 1: reached the root
@@ -525,10 +527,14 @@ static long cwd_collect(__u64 index, void *ctx) {
   }
   struct dentry *d = (struct dentry *)w->dentry;
   struct mount *m = (struct mount *)w->mount;
+  if (w->dentry == w->root_dentry && w->mount == w->root_mount) {
+    w->done = 1;  // the process's root, as d_path
+    return 1;
+  }
   struct dentry *root = BPF_CORE_READ(m, mnt.mnt_root);
   if (d == root) {
     struct mount *parent_mount = BPF_CORE_READ(m, mnt_parent);
-    if (parent_mount == m) {
+    if (!parent_mount || parent_mount == m) {
       w->done = 1;
       return 1;
     }
@@ -585,19 +591,26 @@ static __always_inline void read_cwd(struct at_file_change *p) {
   struct cwd_walk *w = bpf_map_lookup_elem(&cwd_walks, &zero);
   if (!w) {
     p->cwd_truncated = 1;
+    p->cwd_status = AT_CWD_NO_SCRATCH;
     return;
   }
   struct task_struct *task = bpf_get_current_task_btf();
   struct vfsmount *vm = BPF_CORE_READ(task, fs, pwd.mnt);
+  struct vfsmount *root_vm = BPF_CORE_READ(task, fs, root.mnt);
+  const __u64 mnt_offset = bpf_core_field_offset(struct mount, mnt);
   w->dentry = (__u64)BPF_CORE_READ(task, fs, pwd.dentry);
-  w->mount = (__u64)((char *)vm - bpf_core_field_offset(struct mount, mnt));
+  w->mount = (__u64)vm - mnt_offset;
+  w->root_dentry = (__u64)BPF_CORE_READ(task, fs, root.dentry);
+  w->root_mount = (__u64)root_vm - mnt_offset;
   w->n = 0;
   w->off = 0;
   w->done = 0;
   w->failed = 0;
   bpf_loop(AT_CWD_DEPTH * 2, cwd_collect, 0, 0);
+  p->cwd_depth = (__u16)w->n;
   if (!w->done) {
     p->cwd_truncated = 1;
+    p->cwd_status = AT_CWD_NOT_DONE;
     return;
   }
   if (w->n == 0) {
@@ -609,11 +622,13 @@ static __always_inline void read_cwd(struct at_file_change *p) {
   __u32 off = w->off;
   if (w->failed || off == 0 || off >= AT_PATH_MAX) {
     p->cwd_truncated = 1;
+    p->cwd_status = w->failed ? AT_CWD_WRITE_FAILED : AT_CWD_TOO_LONG;
     return;
   }
   w->cwd[off & (AT_PATH_MAX - 1)] = 0;
   bpf_probe_read_kernel(p->cwd, AT_PATH_MAX, w->cwd);
   p->cwd_len = off;
+  p->cwd_status = AT_CWD_OK;
 }
 
 static __always_inline int needs_cwd(const char *path, __u32 len, int dfd) {

@@ -558,3 +558,6 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 동작 변경: 파일 변경 경로의 `/proc/<pid>/cwd` 대체를 없앰 — 프로브가 읽은 기준 폴더가 없으면 상대 경로 그대로 저장. 대시보드는 `/`로 시작하지 않는 변경 경로에 "(relative path only; base directory unknown)", 실패면 "failed (코드)"를 붙임. 실패한 open(실패한 생성 포함)은 기존대로 `/proc` cwd 사용(범위 밖, 한계로 남김).
 
 새 특권 테스트 `SameRelativeDeleteInTwoDirectoriesIsDistinguished`: 한 프로세스가 project-a와 project-b에서 각각 `unlink("target.txt")` 후 `/`로 이동 — 두 삭제 경로가 각 폴더의 절대 경로여야 통과(나중에 /proc를 읽는 방식으로는 구분 불가). 일반 권한: daemon build-tests 0, test 60 통과, fmt-check 0, monitor 빌드 0, test-monitor(24) 0, lint-monitor 0.
+
+특권 테스트 2개(작업본 `568200c`, 사용자 실행 12:0x): **커널 적재 통과**(검증기 오류 없음, 테스트 실행됨). 그러나 두 테스트 실패 — 변경 경로가 모두 상대 경로(`sub`, `new.txt`, `missing.txt` …)로 남음: 프로브의 cwd 읽기가 끝까지 가지 못했고, 추정하지 않는 규칙대로 상대 경로가 기록됨.
+다음 수정: (1) d_path처럼 프로세스 루트(`fs->root`)에 닿으면 멈춤 — 기존 종료 조건 "마운트의 부모가 자기 자신"은 6.18에서 성립하지 않을 수 있음(부모가 NULL인 경우도 종료로 처리). (2) 진단: 레코드에 `cwd_status`(1 정상, 2 맵 조회 실패, 3 루트 미도달, 4 이름 쓰기 실패, 5 너무 김)와 `cwd_depth`, 실패 시 데몬 경고 로그. 일반 권한 build-tests 0, test 60, fmt-check 0.

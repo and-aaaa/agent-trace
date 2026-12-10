@@ -30,7 +30,7 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
    ```
    끝에 오류 없이 프롬프트로 돌아오면 된다. 결과물은 `build/daemon/agent-traced`(수집 데몬)와 `build/monitor/agent-trace`(명령과 대시보드)다.
 
-2. 수집 데몬 시작 (터미널 1, 관리자 권한). 기본 규칙을 저장소에서 바로 읽게 한다:
+2. 수집 데몬 시작 (터미널 1, 관리자 권한). 기본 규칙을 저장소에서 바로 읽게 한다(`sudo install -D -m 0644 src/packaging/rules.toml /etc/agent-trace/rules.toml`로 설치했다면 `--rules` 없이 시작해도 그 파일을 읽는다):
    ```sh
    sudo build/daemon/agent-traced --rules src/packaging/rules.toml
    ```
@@ -57,7 +57,7 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
    - 타임라인의 `/bin/true` 줄에는 인자가 `--token=***`로 가려져 있다.
    - 데몬을 Ctrl+C로 끄고 2번으로 다시 켠 뒤 같은 주소를 새로고침해도 같은 기록이 보인다.
 
-critical 경고가 생기면 `run`과 `monitor`가 데스크톱 알림(`notify-send`, 패키지 `libnotify-bin`)을 띄우려고 한다. 알림을 띄울 수 없는 환경(WSL 포함)에서는 `warning: desktop notifications are unavailable (…)` 한 줄을 출력하고 그대로 계속한다. 이 경고는 정상이며 기록과 대시보드 경고에는 영향이 없다.
+critical 경고가 생기면 데스크톱 알림(`notify-send`, 패키지 `libnotify-bin`)을 띄우려고 한다. `run`으로 시작한 세션은 `run`이 한 번만 알리고 `monitor`는 같은 경고를 다시 알리지 않는다. 알림을 띄울 수 없는 환경(WSL 포함)에서는 `warning: desktop notifications are unavailable (…)` 한 줄을 출력하고 그대로 계속한다. 이 경고는 정상이며 기록과 대시보드 경고에는 영향이 없다.
 
 화면 위쪽 "What this record covers — and what it does not"에 이 빌드가 기록하지 않는 것(네트워크, 메모리 매핑으로 옮긴 파일 데이터 등)이 적혀 있다. **경고가 0건이라고 위험한 일이 없었다는 뜻은 아니다.** 규칙 파일 없이 데몬을 켜면 시작할 때 `risk alerts are disabled`가 출력되고 경고가 만들어지지 않는다.
 

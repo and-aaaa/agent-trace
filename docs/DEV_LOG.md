@@ -575,3 +575,9 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 Claude(일반 권한, 가짜 파일): `/tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `project-b/target.txt` 생성 후 `agent-trace run -- sh -c 'cd project-a && rm target.txt && cd ../project-b && rm target.txt'` → 세션 `01a25df2-7674-7290-ad44-2d3049b7cb8c`, 145 events, exit 0, 두 파일 삭제됨. 작업본 모니터(`--port 8731`, PID 254383)로 브라우저에서 Type=File change: `#46 12:15:00.854 PID 254380 unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`, `#113 12:15:00.855 PID 254381 unlink /tmp/agent-trace-demo-two-dirs/project-b/target.txt` — 서로 다른 rm 프로세스, 서로 다른 절대 경로로 구분됨. 상단 `daemon 41ae4ed`.
 
 미확인: 기준 폴더를 못 읽어 "relative path only" 표시가 나오는 실제 상황(단위 테스트로만 확인).
+
+## 2026-12-10 — 제출 사본 `a943558`: 특권 7/7, 두 폴더 삭제 재확인
+
+`feature/005-change-cwd`를 제출 브랜치에 fast-forward(`a943558`). 클린 재빌드: `make clean`/`make`/`make test`(데몬 60, 모니터 24)/`make build-tests`/`make lint-monitor` 모두 exit 0. 제출 사본 특권 테스트(사용자 실행): `[  PASSED  ] 7 tests.`
+
+사용자가 제출본 데몬으로 재시작(`~/agent-trace`, `--db /var/lib/agent-trace/alerts-test.db`): `daemon status` → `a943558-dirty`, 12:21:33 시작. 같은 두 폴더 실행(세션 `01a25df8-de4f-771f-9682-1540b5f6cbe7`, 146 events, exit 0): `unlink /tmp/agent-trace-demo-two-dirs/project-a/target.txt`(PID 269799), `…/project-b/target.txt`(PID 269800). 작업본 모니터 PID 254383 확인 후 종료. 보존: 이전 검증 상태 `verified/file-changes`(`32a1fef`), 이번 상태 `verified/change-cwd`.

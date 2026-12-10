@@ -602,3 +602,18 @@ Claude(일반 권한, 가짜 파일): `/tmp/agent-trace-demo-failed/project-{a,b
 `run -- sh -c 'cat .env > /dev/null; cat notes.txt > /dev/null'` → 세션 `01a25e43-3882-7581-8e63-3afbf895ddbd`, 2 alerts(1 critical). 브라우저: CRITICAL "Sensitive file read" `/tmp/agent-trace-demo/.env` 31 bytes, Why `secret-dotenv`; WARN "File access alert" `/tmp/agent-trace-demo/notes.txt` 35 bytes, Why `demo-notes: Demo: notes.txt in /tmp/agent-trace-demo opened for reading`. (8730의 제출본 모니터는 이전 빌드라 demo-notes도 "Sensitive file read" — 제목은 모니터 서버가 계산.) 알림: WSLg에 알림 서비스가 없어 경고 1줄 후 계속, exit 0(팝업 미표시, 실환경 대기).
 
 `make lint-daemon`(clang-tidy-19): exit 2, 47건. 미해결(DEC-041).
+
+## 2026-12-10 — 최종 재현: 깨끗한 작업 폴더의 `165bccc` (14:04–14:08)
+
+제출 브랜치를 `feature/006-failed-open-cwd`로 fast-forward(`165bccc`). 제출 사본 클린 재빌드: `make clean`/`make`/`make test`(데몬 61, 모니터 26)/`make build-tests`/`make lint-monitor` 모두 exit 0. 제출 사본 빌드는 `165bccc-dirty`로 표시된다 — 이번 작업과 무관한 기존 파일 7개의 권한 비트 차이(`git diff`는 내용 0줄).
+
+깨끗한 재현: `git worktree add --detach ~/agent-trace/.wt/final 165bccc`, 하위 모듈(libbpf, bpftool, bpftool/libbpf)은 로컬 `.git/modules`에서 받음(외부 네트워크 없음). `git status` 빌드 전후 0줄. `make` 0, `make test` 0(데몬 61, 모니터 26), `make build-tests` 0, `make lint-monitor` 0. `agent-traced --version` → `165bccc`(dirty 없음).
+
+사용자 실행: `.wt/final`에서 `sudo make test-privileged` → `[  PASSED  ] 8 tests.`. `sudo install -D -m 0644 src/packaging/rules.toml /etc/agent-trace/rules.toml`(새 파일, 덮어쓴 것 없음; 내용은 `src/packaging/rules.toml`과 동일 — `cmp` 확인). 데몬을 `--rules` 없이 시작: `sudo build/daemon/agent-traced --db /var/lib/agent-trace/final-test.db` → `9 rule(s) loaded from /etc/agent-trace/rules.toml`(REQ-ALERT-1 기본 경로 확인). `daemon status` → `165bccc`, 14:07:26 시작.
+
+Claude(일반 권한, `.wt/final` 빌드, 가짜 값):
+1. `run -- cat .env` → 세션 `01a25e59-f2a3-7544-8f43-fd69ba18ec07`, 1 alert(1 critical), exit 0. 브라우저(8730, `daemon 165bccc`): CRITICAL "Sensitive file read" `/tmp/agent-trace-demo/.env`, 31 bytes, Why `secret-dotenv`.
+2. 두 폴더 삭제 → 세션 `01a25e59-f3d7-7a34-91b3-62047b0b004a`: `unlink …/project-a/target.txt`(PID 317737), `unlink …/project-b/target.txt`(PID 317738).
+3. 실패한 열기·생성 → 세션 `01a25e59-f455-77d9-ad5d-a89940409be3`: project-a/missing.txt -2, project-a/locked.txt -13, project-a/nodir/new.txt -2 + create -2, project-b 같은 4건 — 모두 절대 경로, 각기 다른 PID.
+
+보존: `verified/final`(이 기록 커밋). 외부 push 없음.

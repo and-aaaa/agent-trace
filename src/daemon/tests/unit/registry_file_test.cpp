@@ -19,6 +19,7 @@ namespace v1 = ::agenttrace::v1;
 using session::Registry;
 using testing::exec_record;
 using testing::exit_record;
+using testing::file_change_record;
 using testing::file_close_record;
 using testing::file_open_record;
 using testing::kNsPerTick;
@@ -252,6 +253,46 @@ TEST_F(RegistryFileTest, UnknownCloseIsIgnored) {
   start();
   registry_.on_file_close(file_close_record(1, kRootPid, kRootStartNs, 3000, kFile, state(0, 0)));
   EXPECT_EQ(events().size(), 1U);
+}
+
+// REQ-FILE-3: creates through open, failed O_CREAT opens, and change records
+// with relative paths, a rename, and an ftruncate on a known handle.
+TEST_F(RegistryFileTest, FileChanges) {
+  start();
+  auto created = file_open_record(1, kRootPid, kRootStartNs, 2000, "/srv/new.txt",
+                                  O_CREAT | O_WRONLY, 3, kFile);
+  created.created = 1;
+  registry_.on_file_open(created);
+  registry_.on_file_open(file_open_record(1, kRootPid, kRootStartNs, 2001, "/srv/old.txt",
+                                          O_CREAT | O_WRONLY, 4, kFile + 8));  // existed
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2002, "nodir/x", O_CREAT, -ENOENT, 0, true));
+  registry_.on_file_change(file_change_record(1, kRootPid, kRootStartNs, 3000, AT_CHANGE_RENAME,
+                                              "a.txt", "/tmp/b.txt", 0));
+  registry_.on_file_change(file_change_record(1, kRootPid, kRootStartNs, 3001, AT_CHANGE_UNLINK,
+                                              "gone.txt", "", -ENOENT));
+  registry_.on_file_change(
+      file_change_record(1, kRootPid, kRootStartNs, 3002, AT_CHANGE_TRUNCATE, "", "", 0, 3));
+  std::vector<v1::FileChange> changes;
+  for (const v1::Event& e : events()) {
+    if (e.has_file_change()) {
+      changes.push_back(e.file_change());
+    }
+  }
+  ASSERT_EQ(changes.size(), 5U);
+  EXPECT_EQ(changes[0].op(), v1::FileChange::OP_CREATE);
+  EXPECT_EQ(changes[0].path(), "/srv/new.txt");
+  EXPECT_EQ(changes[0].result(), 0);
+  EXPECT_EQ(changes[1].op(), v1::FileChange::OP_CREATE);  // the failed O_CREAT open
+  EXPECT_EQ(changes[1].path(), "/home/demo/project/nodir/x");
+  EXPECT_EQ(changes[1].result(), -ENOENT);
+  EXPECT_EQ(changes[2].op(), v1::FileChange::OP_RENAME);
+  EXPECT_EQ(changes[2].path(), "/home/demo/project/a.txt");
+  EXPECT_EQ(changes[2].new_path(), "/tmp/b.txt");
+  EXPECT_EQ(changes[3].op(), v1::FileChange::OP_UNLINK);
+  EXPECT_EQ(changes[3].result(), -ENOENT);
+  EXPECT_EQ(changes[4].op(), v1::FileChange::OP_TRUNCATE);
+  EXPECT_EQ(changes[4].path(), "/srv/new.txt");  // fd 3 of this process
 }
 
 // Without a rule file no alerts are attached (alerts disabled).

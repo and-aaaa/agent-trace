@@ -86,6 +86,10 @@ class ProcFs {
   [[nodiscard]] virtual std::string cwd(std::uint32_t pid) = 0;
   // Home directory of a user (passwd), empty if unknown. For rule globs `~`.
   [[nodiscard]] virtual std::string home(std::uint32_t /*uid*/) { return {}; }
+  // Target of /proc/<pid>/fd/<fd>, empty if unknown.
+  [[nodiscard]] virtual std::string fd_path(std::uint32_t /*pid*/, std::int32_t /*fd*/) {
+    return {};
+  }
 };
 
 struct Clock {
@@ -119,6 +123,7 @@ class Registry {
   void on_exit(const at_process_exit& record);
   void on_file_open(const at_file_open& record);
   void on_file_close(const at_file_close& record);
+  void on_file_change(const at_file_change& record);
   // Emits a non-final FileIoSummary for each open regular-file handle whose
   // counters changed since the last summary (call at least every 2 s).
   void report_io();
@@ -180,6 +185,9 @@ class Registry {
   void emit_close(Active& active, std::uint64_t file, const at_open_file* last,
                   std::int64_t time_unix_ns);
   void attach_alerts(Active& active, v1::Event& event);
+  // Absolute form of a syscall path argument: relative paths are joined with
+  // the process's working directory when dfd is AT_FDCWD.
+  [[nodiscard]] std::string absolute(std::uint32_t pid, std::string path, std::int32_t dfd);
 
   Kernel& kernel_;
   ProcFs& procfs_;

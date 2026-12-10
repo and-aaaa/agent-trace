@@ -3,6 +3,7 @@
 // `make build-tests`). Only fake values are written to the test files.
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -127,6 +128,7 @@ void run_session(
       .exit = [&](const at_process_exit& r) { registry.on_exit(r); },
       .file_open = [&](const at_file_open& r) { registry.on_file_open(r); },
       .file_close = [&](const at_file_close& r) { registry.on_file_close(r); },
+      .file_change = [&](const at_file_change& r) { registry.on_file_change(r); },
   };
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
   while (registry.is_active(session->id()) && std::chrono::steady_clock::now() < deadline) {
@@ -276,6 +278,85 @@ TEST(FileProbeTest, ReadsAreAggregatedPerHandle) {
   EXPECT_EQ(io->read().errors(), 0U);
   EXPECT_EQ(io->write().calls(), 0U);
   EXPECT_TRUE(has_close(run, *opened));
+}
+
+// REQ-FILE-3: create, delete, rename and truncate, successful and failing,
+// each recorded once with absolute paths (relative arguments resolved
+// against the working directory).
+TEST(FileProbeTest, ChangesAreRecordedOnce) {
+  ASSERT_EQ(geteuid(), 0U) << "run with sudo";
+  const TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  write_file(dir.path() + "/existing.txt", "fake\n");
+  auto rules = rules::RuleSet::parse("", "empty.toml");
+  ASSERT_TRUE(rules.has_value());
+  const std::string d = dir.path();
+  const auto body = [d] {
+    if (chdir(d.c_str()) != 0) {
+      return 1;
+    }
+    int fd = open("new.txt", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);  // create
+    close(fd);
+    fd = open("existing.txt", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);  // not a create
+    close(fd);
+    mkdir("sub", 0700);                         // create (directory)
+    rename("new.txt", "sub/renamed.txt");       // rename
+    if (truncate("sub/renamed.txt", 0) != 0) {  // truncate (path)
+      return 4;
+    }
+    fd = open("sub/renamed.txt", O_WRONLY | O_CLOEXEC);
+    if (ftruncate(fd, 1) != 0) {  // truncate (fd)
+      return 2;
+    }
+    close(fd);
+    unlink("sub/renamed.txt");                                       // unlink
+    rmdir("sub");                                                    // unlink (directory)
+    unlink("missing.txt");                                           // fails: ENOENT
+    rename("missing.txt", "other.txt");                              // fails: ENOENT
+    mkdir("existing.txt", 0700);                                     // fails: EEXIST
+    fd = open("nodir/x.txt", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);  // fails: ENOENT
+    return fd < 0 ? 0 : 3;
+  };
+  Recording run;
+  ASSERT_NO_FATAL_FAILURE(run_session(body, *rules, run));
+  EXPECT_EQ(run.exit_code, 0);
+
+  struct Seen {
+    v1::FileChange::Op op;
+    std::string path;
+    std::string new_path;
+    std::int32_t result;
+    bool is_directory;
+  };
+  std::vector<Seen> seen;
+  for (const v1::Event& e : run.events) {
+    if (e.has_file_change()) {
+      const auto& c = e.file_change();
+      seen.push_back({c.op(), c.path(), c.new_path(), c.result(), c.is_directory()});
+    }
+  }
+  const std::vector<Seen> expected = {
+      {v1::FileChange::OP_CREATE, d + "/new.txt", "", 0, false},
+      {v1::FileChange::OP_CREATE, d + "/sub", "", 0, true},
+      {v1::FileChange::OP_RENAME, d + "/new.txt", d + "/sub/renamed.txt", 0, false},
+      {v1::FileChange::OP_TRUNCATE, d + "/sub/renamed.txt", "", 0, false},
+      {v1::FileChange::OP_TRUNCATE, d + "/sub/renamed.txt", "", 0, false},
+      {v1::FileChange::OP_UNLINK, d + "/sub/renamed.txt", "", 0, false},
+      {v1::FileChange::OP_UNLINK, d + "/sub", "", 0, true},
+      {v1::FileChange::OP_UNLINK, d + "/missing.txt", "", -ENOENT, false},
+      {v1::FileChange::OP_RENAME, d + "/missing.txt", d + "/other.txt", -ENOENT, false},
+      {v1::FileChange::OP_CREATE, d + "/existing.txt", "", -EEXIST, true},
+      {v1::FileChange::OP_CREATE, d + "/nodir/x.txt", "", -ENOENT, false},
+  };
+  ASSERT_EQ(seen.size(), expected.size());
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(seen[i].op, expected[i].op);
+    EXPECT_EQ(seen[i].path, expected[i].path);
+    EXPECT_EQ(seen[i].new_path, expected[i].new_path);
+    EXPECT_EQ(seen[i].result, expected[i].result);
+    EXPECT_EQ(seen[i].is_directory, expected[i].is_directory);
+  }
 }
 
 TEST(FileProbeTest, OpenFilesListsAFileOnlyWhileItIsOpen) {

@@ -6,6 +6,7 @@
 #include <array>
 #include <charconv>
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -83,6 +84,13 @@ std::optional<ProcFs::Process> SystemProcFs::process(std::uint32_t pid) {
     return std::nullopt;
   }
   return Process{.real_uid = *uid, .start_time_ticks = *start};
+}
+
+std::string SystemProcFs::fd_path(std::uint32_t pid, std::int32_t fd) {
+  std::error_code ec;
+  auto target = std::filesystem::read_symlink(
+      root_ + "/" + std::to_string(pid) + "/fd/" + std::to_string(fd), ec);
+  return ec ? std::string() : target.string();
 }
 
 std::string SystemProcFs::home(std::uint32_t uid) {

@@ -1,5 +1,6 @@
 #include "session/registry.h"
 
+#include <fcntl.h>
 #include <sys/random.h>
 
 #include <array>
@@ -349,6 +350,88 @@ void Registry::on_file_open(const at_file_open& record) {
         .write = {},
     };
   }
+  const std::string opened_path = open->path();
+  emit(*active, std::move(event));
+  // REQ-FILE-3 create: the open created the file, or an O_CREAT open failed.
+  const bool created = record.result >= 0 && record.created != 0;
+  const bool failed_create = record.result < 0 && (record.flags & O_CREAT) != 0;
+  if (created || failed_create) {
+    v1::Event change;
+    begin_event(*active, change, record.header.time_ns, record.header.tgid,
+                record.header.process_start_time_ns, record.header.tid);
+    v1::FileChange* c = change.mutable_file_change();
+    c->set_op(v1::FileChange::OP_CREATE);
+    c->set_path(opened_path);
+    c->set_result(created ? 0 : record.result);
+    emit(*active, std::move(change));
+  }
+}
+
+std::string Registry::absolute(std::uint32_t pid, std::string path, std::int32_t dfd) {
+  if (path.starts_with('/') || path.empty() || dfd != AT_FDCWD_VALUE) {
+    return path;  // a directory fd other than the cwd is not followed
+  }
+  const std::string cwd = procfs_.cwd(pid);
+  if (cwd.empty()) {
+    return path;
+  }
+  return cwd + (cwd.ends_with('/') ? "" : "/") + path;
+}
+
+void Registry::on_file_change(const at_file_change& record) {
+  const std::uint32_t pid = record.header.tgid;
+  const std::uint32_t path_len = record.path_len > 0 ? record.path_len - 1 : 0;
+  const std::uint32_t new_len = record.new_path_len > 0 ? record.new_path_len - 1 : 0;
+  std::string path =
+      absolute(pid, std::string(bounded(record.path, path_len, AT_PATH_MAX)), record.dfd);
+  std::string new_path =
+      record.op == AT_CHANGE_RENAME
+          ? absolute(pid, std::string(bounded(record.new_path, new_len, AT_PATH_MAX)),
+                     record.new_dfd)
+          : std::string();
+  const std::scoped_lock lock(mutex_);
+  Active* active = find_by_index(record.header.session_id);
+  if (active == nullptr) {
+    return;
+  }
+  if (record.fd >= 0) {
+    // ftruncate: the path of the descriptor, from the session's open
+    // handles, else from /proc (best effort).
+    const ProcessKey key{.pid = pid, .ticks = ticks(record.header.process_start_time_ns)};
+    for (const auto& [file, handle] : active->files) {
+      if (handle.process == key && handle.fd == record.fd) {
+        path = handle.path;
+      }
+    }
+    if (path.empty()) {
+      path = procfs_.fd_path(pid, record.fd);
+    }
+  }
+  v1::Event event;
+  begin_event(*active, event, record.header.time_ns, pid, record.header.process_start_time_ns,
+              record.header.tid);
+  v1::FileChange* c = event.mutable_file_change();
+  switch (record.op) {
+    case AT_CHANGE_CREATE:
+      c->set_op(v1::FileChange::OP_CREATE);
+      break;
+    case AT_CHANGE_UNLINK:
+      c->set_op(v1::FileChange::OP_UNLINK);
+      break;
+    case AT_CHANGE_RENAME:
+      c->set_op(v1::FileChange::OP_RENAME);
+      break;
+    case AT_CHANGE_TRUNCATE:
+      c->set_op(v1::FileChange::OP_TRUNCATE);
+      break;
+    default:
+      c->set_op(v1::FileChange::OP_UNSPECIFIED);
+      break;
+  }
+  c->set_path(enrich::escape_system_string(path));
+  c->set_new_path(enrich::escape_system_string(new_path));
+  c->set_result(record.result);
+  c->set_is_directory(record.is_directory != 0);
   emit(*active, std::move(event));
 }
 

@@ -25,6 +25,7 @@ enum at_event_type {
   AT_EVENT_PROCESS_EXIT = 3,
   AT_EVENT_FILE_OPEN = 4,
   AT_EVENT_FILE_CLOSE = 5,
+  AT_EVENT_FILE_CHANGE = 6,
 };
 
 struct at_event_header {
@@ -69,8 +70,8 @@ struct at_file_open {
   __u8 path_truncated;   /* 1 if the path did not fit */
   __u8 path_best_effort; /* 1: path is the syscall argument (may be relative) */
   __u8 is_regular;       /* 1 if the opened file is a regular file */
-  __u8 pad;
-  __u64 file; /* struct file address: handle identity until close */
+  __u8 created;          /* 1 if this open created the file (FMODE_CREATED) */
+  __u64 file;            /* struct file address: handle identity until close */
   char path[AT_PATH_MAX];
 };
 
@@ -99,6 +100,33 @@ struct at_file_close {
   struct at_event_header header; /* tgid/start time: the process that opened it */
   __u64 file;
   struct at_open_file state;
+};
+
+/* File changes (REQ-FILE-3). op values match the contract's FileChange.Op. */
+enum at_change_op {
+  AT_CHANGE_CREATE = 1, /* mkdir (open with O_CREAT is reported by AT_EVENT_FILE_OPEN) */
+  AT_CHANGE_UNLINK = 2, /* unlink, rmdir */
+  AT_CHANGE_RENAME = 3,
+  AT_CHANGE_TRUNCATE = 4, /* truncate, ftruncate */
+};
+
+#define AT_FDCWD_VALUE (-100)
+
+struct at_file_change {
+  struct at_event_header header;
+  __s32 result;   /* 0 or -errno */
+  __u32 op;       /* enum at_change_op */
+  __s32 fd;       /* ftruncate: the file descriptor; else -1 */
+  __s32 dfd;      /* directory fd the path is relative to (AT_FDCWD_VALUE: cwd) */
+  __s32 new_dfd;  /* rename: same for new_path */
+  __u32 path_len; /* bytes in path including the final NUL, 0 if unread */
+  __u32 new_path_len;
+  __u8 is_directory; /* mkdir, rmdir */
+  __u8 path_truncated;
+  __u8 new_path_truncated;
+  __u8 pad;
+  char path[AT_PATH_MAX];     /* as passed to the syscall (may be relative) */
+  char new_path[AT_PATH_MAX]; /* rename only */
 };
 
 #endif /* AGENTTRACE_KERNEL_ABI_KERNEL_EVENTS_H */

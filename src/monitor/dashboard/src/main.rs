@@ -434,6 +434,7 @@ fn SessionPage(id: String) -> Element {
                     option { value: "file_open", "File open" }
                     option { value: "file_io", "File I/O" }
                     option { value: "file_close", "File close" }
+                    option { value: "file_change", "File change" }
                     option { value: "loss", "Loss" }
                 }
             }
@@ -552,8 +553,8 @@ fn ScopeNote() -> Element {
         details { class: "scope",
             summary { "What this record covers — and what it does not" }
             ul {
-                li { "Recorded: programs started and ended (exec, fork, exit), files opened and closed, and per-open-file read/write totals (read, write, pread64, pwrite64, readv, writev)." }
-                li { "Not recorded by this build: network activity, file creation, deletion, rename and truncation, and file data moved by memory mapping, sendfile, splice, or io_uring." }
+                li { "Recorded: programs started and ended (exec, fork, exit), files opened and closed, per-open-file read/write totals (read, write, pread64, pwrite64, readv, writev), and file creation, deletion, rename and truncation." }
+                li { "Not recorded by this build: network activity, and file data moved by memory mapping, sendfile, splice, or io_uring." }
                 li { "Alerts come only from the rules in /etc/agent-trace/rules.toml. If the daemon started without that file it printed \"risk alerts are disabled\", and no alerts are raised. Zero alerts does not mean nothing risky happened." }
                 li { "\"Sensitive file opened\": the file was opened in a mode that allows reading. \"Sensitive file read\": a read of that open file returned data." }
             }

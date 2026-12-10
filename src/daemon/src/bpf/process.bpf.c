@@ -185,6 +185,8 @@ int BPF_PROG(on_exit, struct task_struct *task) {
 #define AT_S_IFREG 0100000
 #define AT_ENAMETOOLONG 36
 #define AT_IOV_MAX_SUMMED 8
+#define AT_FMODE_CREATED 0x100000  // include/linux/fs.h FMODE_CREATED (1 << 20)
+#define AT_MAX_ERRNO 4095
 
 // One open syscall in flight per thread: started at do_sys_openat2 entry,
 // completed by security_file_open (the struct file and its absolute path)
@@ -198,7 +200,7 @@ struct pending_open {
   __u8 have_file;
   __u8 path_truncated;
   __u8 is_regular;
-  __u8 pad;
+  __u8 created;
   char path[AT_PATH_MAX];
 };
 
@@ -273,6 +275,7 @@ int BPF_PROG(on_file_open, struct file *file) {
   p->flags = BPF_CORE_READ(file, f_flags);
   __u16 mode = BPF_CORE_READ(file, f_inode, i_mode);
   p->is_regular = (mode & AT_S_IFMT) == AT_S_IFREG ? 1 : 0;
+  p->created = (BPF_CORE_READ(file, f_mode) & AT_FMODE_CREATED) != 0 ? 1 : 0;
   return 0;
 }
 
@@ -302,7 +305,7 @@ int BPF_PROG(on_open_exit, int dfd, const char *filename, struct open_how *how, 
   e->result = (__s32)ret;
   e->flags = p->flags;
   e->is_regular = p->is_regular;
-  e->pad = 0;
+  e->created = p->created;
   e->file = 0;
   if (p->have_file) {
     bpf_probe_read_kernel(e->path, sizeof(e->path), p->path);
@@ -426,4 +429,179 @@ int BPF_PROG(on_writev, struct file *file, const struct iovec *vec, unsigned lon
     count_io(&state->write, iov_bytes(vec, vlen), ret);
   }
   return 0;
+}
+
+// --- File changes (REQ-FILE-3) ------------------------------------------
+// The path arguments (struct filename) are freed before these functions
+// return, so they are copied at entry and sent with the result at exit.
+
+struct {
+  __uint(type, BPF_MAP_TYPE_HASH);
+  __uint(max_entries, 4096);
+  __type(key, __u64);  // bpf_get_current_pid_tgid()
+  __type(value, struct at_file_change);
+} pending_changes SEC(".maps");
+
+struct {
+  __uint(type, BPF_MAP_TYPE_ARRAY);
+  __uint(max_entries, 1);
+  __type(key, __u32);
+  __type(value, struct at_file_change);
+} zero_change SEC(".maps");
+
+static __always_inline struct at_file_change *change_begin(__u32 op, __u8 is_directory, int dfd) {
+  struct bpf_pidns_info ns = {};
+  __u32 *session = current_member(&ns);
+  if (!session) {
+    return 0;
+  }
+  __u32 zero = 0;
+  struct at_file_change *init = bpf_map_lookup_elem(&zero_change, &zero);
+  if (!init) {
+    return 0;
+  }
+  __u64 id = bpf_get_current_pid_tgid();
+  if (bpf_map_update_elem(&pending_changes, &id, init, BPF_ANY) != 0) {
+    return 0;
+  }
+  struct at_file_change *p = bpf_map_lookup_elem(&pending_changes, &id);
+  if (!p) {
+    return 0;
+  }
+  p->header.session_id = *session;
+  p->op = op;
+  p->is_directory = is_directory;
+  p->fd = -1;
+  p->dfd = dfd;
+  p->new_dfd = AT_FDCWD_VALUE;
+  return p;
+}
+
+static __always_inline int is_err_ptr(const void *ptr) {
+  return (unsigned long)ptr >= (unsigned long)-AT_MAX_ERRNO;
+}
+
+// Copies struct filename's string into buf; returns the length with NUL.
+static __always_inline __u32 read_filename(char *buf, __u32 size, struct filename *name,
+                                           __u8 *truncated) {
+  if (!name || is_err_ptr(name)) {
+    return 0;
+  }
+  const char *text = BPF_CORE_READ(name, name);
+  long n = bpf_probe_read_kernel_str(buf, size, text);
+  *truncated = n == size ? 1 : 0;
+  return n > 0 ? (__u32)n : 0;
+}
+
+static __always_inline int change_end(long ret) {
+  __u64 id = bpf_get_current_pid_tgid();
+  struct at_file_change *p = bpf_map_lookup_elem(&pending_changes, &id);
+  if (!p) {
+    return 0;
+  }
+  struct bpf_pidns_info ns = {};
+  if (bpf_get_ns_current_pid_tgid(pidns_dev, pidns_ino, &ns, sizeof(ns)) != 0) {
+    bpf_map_delete_elem(&pending_changes, &id);
+    return 0;
+  }
+  __u32 session_id = p->header.session_id;
+  struct at_file_change *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e) {
+    count_drop(session_id);
+    bpf_map_delete_elem(&pending_changes, &id);
+    return 0;
+  }
+  bpf_probe_read_kernel(e, sizeof(*e), p);
+  fill_header(&e->header, AT_EVENT_FILE_CHANGE, session_id, ns.tgid, ns.pid,
+              leader_start_time(bpf_get_current_task_btf()));
+  e->result = (__s32)ret;
+  bpf_ringbuf_submit(e, 0);
+  bpf_map_delete_elem(&pending_changes, &id);
+  return 0;
+}
+
+SEC("fentry/do_unlinkat")
+int BPF_PROG(on_unlink_enter, int dfd, struct filename *name) {
+  struct at_file_change *p = change_begin(AT_CHANGE_UNLINK, 0, dfd);
+  if (p) {
+    p->path_len = read_filename(p->path, sizeof(p->path), name, &p->path_truncated);
+  }
+  return 0;
+}
+
+SEC("fexit/do_unlinkat")
+int BPF_PROG(on_unlink_exit, int dfd, struct filename *name, int ret) { return change_end(ret); }
+
+SEC("fentry/do_rmdir")
+int BPF_PROG(on_rmdir_enter, int dfd, struct filename *name) {
+  struct at_file_change *p = change_begin(AT_CHANGE_UNLINK, 1, dfd);
+  if (p) {
+    p->path_len = read_filename(p->path, sizeof(p->path), name, &p->path_truncated);
+  }
+  return 0;
+}
+
+SEC("fexit/do_rmdir")
+int BPF_PROG(on_rmdir_exit, int dfd, struct filename *name, int ret) { return change_end(ret); }
+
+SEC("fentry/do_mkdirat")
+int BPF_PROG(on_mkdir_enter, int dfd, struct filename *name, umode_t mode) {
+  struct at_file_change *p = change_begin(AT_CHANGE_CREATE, 1, dfd);
+  if (p) {
+    p->path_len = read_filename(p->path, sizeof(p->path), name, &p->path_truncated);
+  }
+  return 0;
+}
+
+SEC("fexit/do_mkdirat")
+int BPF_PROG(on_mkdir_exit, int dfd, struct filename *name, umode_t mode, int ret) {
+  return change_end(ret);
+}
+
+SEC("fentry/do_renameat2")
+int BPF_PROG(on_rename_enter, int olddfd, struct filename *from, int newdfd, struct filename *to,
+             unsigned int flags) {
+  struct at_file_change *p = change_begin(AT_CHANGE_RENAME, 0, olddfd);
+  if (p) {
+    p->path_len = read_filename(p->path, sizeof(p->path), from, &p->path_truncated);
+    p->new_path_len = read_filename(p->new_path, sizeof(p->new_path), to, &p->new_path_truncated);
+    p->new_dfd = newdfd;
+  }
+  return 0;
+}
+
+SEC("fexit/do_renameat2")
+int BPF_PROG(on_rename_exit, int olddfd, struct filename *from, int newdfd, struct filename *to,
+             unsigned int flags, int ret) {
+  return change_end(ret);
+}
+
+SEC("fentry/do_sys_truncate")
+int BPF_PROG(on_truncate_enter, const char *pathname, loff_t length) {
+  struct at_file_change *p = change_begin(AT_CHANGE_TRUNCATE, 0, AT_FDCWD_VALUE);
+  if (p) {
+    long n = bpf_probe_read_user_str(p->path, sizeof(p->path), pathname);
+    p->path_len = n > 0 ? (__u32)n : 0;
+    p->path_truncated = n == sizeof(p->path) ? 1 : 0;
+  }
+  return 0;
+}
+
+SEC("fexit/do_sys_truncate")
+int BPF_PROG(on_truncate_exit, const char *pathname, loff_t length, int ret) {
+  return change_end(ret);
+}
+
+SEC("fentry/do_sys_ftruncate")
+int BPF_PROG(on_ftruncate_enter, unsigned int fd, loff_t length, int small) {
+  struct at_file_change *p = change_begin(AT_CHANGE_TRUNCATE, 0, AT_FDCWD_VALUE);
+  if (p) {
+    p->fd = (__s32)fd;
+  }
+  return 0;
+}
+
+SEC("fexit/do_sys_ftruncate")
+int BPF_PROG(on_ftruncate_exit, unsigned int fd, loff_t length, int small, int ret) {
+  return change_end(ret);
 }

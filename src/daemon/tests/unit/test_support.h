@@ -183,4 +183,28 @@ inline at_file_close file_close_record(std::uint32_t session_index, std::uint32_
   return r;
 }
 
+inline at_file_change file_change_record(std::uint32_t session_index, std::uint32_t tgid,
+                                         std::uint64_t start_ns, std::uint64_t time_ns,
+                                         std::uint32_t op, const std::string& path,
+                                         const std::string& new_path, std::int32_t result,
+                                         std::int32_t fd = -1) {
+  at_file_change r{};
+  r.header.type = AT_EVENT_FILE_CHANGE;
+  r.header.session_id = session_index;
+  r.header.tgid = tgid;
+  r.header.tid = tgid;
+  r.header.process_start_time_ns = start_ns;
+  r.header.time_ns = time_ns;
+  r.result = result;
+  r.op = op;
+  r.fd = fd;
+  r.dfd = AT_FDCWD_VALUE;
+  r.new_dfd = AT_FDCWD_VALUE;
+  path.copy(r.path, sizeof(r.path) - 1);
+  r.path_len = path.empty() ? 0 : static_cast<std::uint32_t>(path.size() + 1);
+  new_path.copy(r.new_path, sizeof(r.new_path) - 1);
+  r.new_path_len = new_path.empty() ? 0 : static_cast<std::uint32_t>(new_path.size() + 1);
+  return r;
+}
+
 }  // namespace agenttrace::testing

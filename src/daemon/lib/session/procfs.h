@@ -23,6 +23,7 @@ class SystemProcFs final : public ProcFs {
   [[nodiscard]] std::optional<Process> process(std::uint32_t pid) override;
   [[nodiscard]] std::string cwd(std::uint32_t pid) override;
   [[nodiscard]] std::string home(std::uint32_t uid) override;
+  [[nodiscard]] std::string fd_path(std::uint32_t pid, std::int32_t fd) override;
 
  private:
   std::string root_;

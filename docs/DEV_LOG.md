@@ -494,3 +494,15 @@ RUN ② 읽기: `agent-trace run -- cat .env`
 알려진 한계: 알림 본문의 대시보드 링크는 기본 포트 8730 고정(`monitor --port`를 바꾸면 맞지 않음).
 
 미확인: 실제 데스크톱 팝업 표시(WSLg에 `libnotify-bin` 설치 필요, 사용자 sudo). 결과는 호출 경로와 별도로 기록한다.
+
+## 2026-12-10 — 데스크톱 알림 실제 화면 표시 시험 (WSLg)
+
+사용자가 `sudo apt-get install -y libnotify-bin` 설치(notify-send 0.8.3). Claude가 일반 권한으로 실행. 환경: `DISPLAY=:0`, `WAYLAND_DISPLAY=wayland-0`, `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`.
+
+1. 단독 시험 `notify-send --app-name=agent-trace --urgency=critical "agent-trace test" "Standalone notify-send check (no alert)"`
+   → `GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.Notifications was not provided by any .service files`, exit 1.
+2. `agent-trace run -- cat .env`(가짜 값, 빌드 `fb46026`) → 세션 `01a25d9d-b739-7b35-b42e-f3147af32cb8`, 경고 1줄 `warning: desktop notifications are unavailable (notify-send failed (exit status: 1): GDBus.Error:…ServiceUnknown…); alerts are still recorded and shown in the dashboard`, 요약 `68 events, 1 alerts (1 critical), loss: none`, exit 0.
+
+구분해 기록:
+- 알림 호출(agent-trace → notify-send): 확인됨. 실패 시 1회 경고 후 수집·경고 저장·종료 코드 영향 없음.
+- 실제 화면 팝업: 이 WSL 환경에서 표시 불가. 세션 버스에 알림 서비스(`org.freedesktop.Notifications`)가 없어 notify-send 단독으로도 실패. agent-trace와 무관한 환경 제약. 알림 서비스가 있는 Linux 데스크톱에서 실환경 검증 대기(DEC-032).

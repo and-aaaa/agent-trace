@@ -84,7 +84,7 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 | DEC-039 | 경고 근거 계산과 "opened / read" 판정 위치 | Claude 가정 | 확인 대기 | 실제 데몬·브라우저 확인(2026-12-10) |
 | DEC-040 | 의뢰인 목적에 대한 사용자 해석과 검증 기준 | 사용자(해석) | 확인 대기(PRD 작성자 미확인) | — |
 | DEC-041 | 로컬 lint 도구(clang-tidy-19) 부재 | Claude 가정 | 확인 대기 | — |
-| DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND` | Claude 가정 | 확인 대기 | 호출 경로 확인, 팝업 미확인 |
+| DEC-042 | 알림 세부 동작, `AGENT_TRACE_NOTIFY_SEND` | Claude 가정 | 확인 대기 | 호출 경로 확인; WSLg는 알림 서비스가 없어 팝업 불가(실환경 대기) |
 
 ---
 
@@ -558,4 +558,4 @@ PRD 작성자 승인은 이 과제 기간에 받을 수 없으므로(과제 조�
 - **Impact:** `src/monitor/cli/src/notify.rs`, `run.rs`, `main.rs`. 문서화되지 않은 환경 변수 하나.
 - **Decided by:** Claude 가정
 - **Status:** 확인 대기
-- **Verification:** 실제 데몬으로 실패 경고·호출 인자·monitor 경로 확인(DEV_LOG 2026-12-10). 실제 팝업 미확인.
+- **Verification:** 실제 데몬으로 실패 경고·호출 인자·monitor 경로 확인(DEV_LOG 2026-12-10). 실제 팝업: WSLg 세션 버스에 `org.freedesktop.Notifications`가 없어 notify-send 단독으로도 exit 1(ServiceUnknown). 실환경 검증 대기.

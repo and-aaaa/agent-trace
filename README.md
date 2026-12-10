@@ -17,6 +17,12 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
 
 ---
 
+## 제출 파일과 공개 데모
+
+- **메인 제출물:** 최종 검증 커밋의 소스 ZIP(`agent-trace-<커밋>-source.zip`). 저장소 전체 소스, 서브모듈 소스(libbpf v1.8.0, bpftool v7.8.1, bpftool 안의 libbpf v1.8.0), 문서(`README.md`, `PRD.md`, `DECISION.md`, `CLAUDE.md`, `docs/`)가 들어 있고, 기준 커밋은 ZIP 안의 `SOURCE-<커밋>.txt`에 있다.
+- **공개 데모:** https://and-aaaa.github.io/agent-trace-demo/ — 브라우저만으로 보는 정적 대시보드다. 예시 데이터(검증 때 기록한 테스트 세션 5개)를 담았고 데몬에 연결되지 않는다. 별도 세션에서 만들어 배포했으며, 공개 저장소에는 빌드 결과물만 있다.
+- **`agent-trace-deliverables/agent-trace-ec9ef7c-source.zip`은 데모 재빌드용이다.** 데모의 기준 커밋 `ec9ef7c`(`verified/final`) 소스이고, 데모 변경(`handoff/demo-7cef3b1.patch`)을 얹어 `handoff/rebuild-demo.sh`로 다시 만든다(같은 폴더의 `HANDOFF-demo.md`). 메인 제출물이 아니며, 메인 제출물보다 이전 시점이다(Open Files 수정·`stop` 검증·보존 기간 이전).
+
 ## 처음 실행하기
 
 아래 명령은 모두 개발 PC(WSL 2 Ubuntu 24.04)에서 실제로 실행해 확인한 것이다.
@@ -28,6 +34,7 @@ assumptions), `docs/DEV_LOG.md` (every command run and its result),
    make
    make build-tests
    ```
+   소스 ZIP에서 시작했다면 서브모듈 소스가 이미 들어 있으므로 `git submodule update` 줄은 건너뛴다(`.git`이 없어 실행되지 않는다). 이때 `agent-traced --version`은 `0.0.0-dev`로 나오고, 기준 커밋은 `SOURCE-<커밋>.txt`에서 확인한다.
    끝에 오류 없이 프롬프트로 돌아오면 된다. 결과물은 `build/daemon/agent-traced`(수집 데몬)와 `build/monitor/agent-trace`(명령과 대시보드)다.
 
 2. 수집 데몬 시작 (터미널 1, 관리자 권한). 기본 규칙을 저장소에서 바로 읽게 한다(`sudo install -D -m 0644 src/packaging/rules.toml /etc/agent-trace/rules.toml`로 설치했다면 `--rules` 없이 시작해도 그 파일을 읽는다):
@@ -148,7 +155,8 @@ apart; out-of-scope actions not mistaken for "clean").
 | REQ-NET-1..4 network | not implemented | |
 | REQ-WATCH, REQ-CLI `watch`, `daemon start/stop` | not implemented | start the daemon with `sudo build/daemon/agent-traced` |
 | REQ-STORE-2 retention | verified (`retention_days` only) | `retention_days` in `/etc/agent-trace/config.toml` (or `--config <path>`): default 30, 0 keeps everything; sessions that ended earlier are deleted with their events and alerts at start and every 24 h; active sessions are never deleted; an invalid value stops the start with `file:line` (DEC-046). Unit tests `RetentionDeletesOnlySessionsEndedBeforeTheCutoff`, `StoreRetention.ConfigValues`. Real daemon `3c56b72`, separate test DB `retention-test.db`, `retention_days = 1`: of two real sessions, one was moved 2 days back in the test DB; at restart `retention: deleted 1 session(s) …`; API 404 for the old session and its events, the recent one kept with its 13 events; browser list shows only the recent one. The 24 h repeat was not waited for. Other config keys (masking patterns, enable flag) are not implemented and are ignored |
-| REQ-DEMO, REQ-BUILD-2/3 (Pages, Releases) | not implemented | no push or deployment was approved (DEC-032) |
+| REQ-DEMO static demo | deployed by a separate session | https://and-aaaa.github.io/agent-trace-demo/ (example data, built from `ec9ef7c` + demo patch; checked there in a signed-out browser, see `agent-trace-deliverables/HANDOFF-demo.md`); not re-checked in this repository's records |
+| REQ-BUILD-2/3 (Pages workflow, Releases) | not implemented | the demo was published by hand, not by CI; no release |
 | NFR measurements | not measured | |
 | CI (`.github/workflows/ci.yml`) | written, never run | no remote push |
 | `make lint-daemon` | run, failing | clang-tidy-19 installed 2026-12-10: exit 2, 47 findings, mostly in code from earlier stages (`service.cpp` designated initializers, `main.cpp` headers and complexity); not fixed before the deadline (DEC-041) |

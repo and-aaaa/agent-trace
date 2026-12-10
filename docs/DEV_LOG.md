@@ -542,3 +542,5 @@ Claude가 일반 권한으로 가짜 파일 실행: `agent-trace run -- sh -c 'e
 수정(작업본): 상대 경로이고 dfd가 AT_FDCWD일 때 BPF가 호출 시점에 `task->fs->pwd`에서 dentry를 거슬러 올라가며(마운트 경계 포함, 깊이 48) cwd를 읽어 레코드에 넣는다. 사용자 공간은 이 값을 우선하고, 불완전하면 `/proc`로 대체. 단위 테스트 `FileChangeUsesTheProbeWorkingDirectory` 추가(60 tests 통과), build-tests 0, fmt-check 0.
 
 남은 한계: 실패한 open(파일 생성 실패 포함)의 상대 경로는 여전히 `/proc/<pid>/cwd`로 절대화(기존 방식) — 바로 끝나는 프로세스면 상대 경로로 남을 수 있다.
+
+특권 테스트(사용자 실행, 작업본 `29369a7`): 1/6 통과, 파일·프로세스 테스트 5개 실패. 로그(`/tmp/at-priv.log`): `prog 'on_unlink_enter': BPF program load failed: -E2BIG`, `BPF program is too large. Processed 1000001 insn` — 펼쳐 쓴 cwd 반복문(96 + 48회)이 검증기 한도를 넘어 객체 전체가 적재되지 않음. 수정: 두 반복문을 `bpf_loop` 콜백(`cwd_collect`, `cwd_write`)으로 바꿈(콜백은 한 번만 검증). 일반 권한 build-tests 0, test 60 통과, fmt-check 0.

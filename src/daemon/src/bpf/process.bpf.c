@@ -506,77 +506,111 @@ struct {
   __type(value, struct cwd_scratch);
 } cwd_scratch SEC(".maps");
 
+// Working-directory walk state for bpf_loop callbacks (each callback is
+// verified once; an open-coded walk exceeds the verifier's budget).
+struct cwd_walk {
+  __u64 id;      // pending_changes key
+  __u64 dentry;  // current dentry
+  __u64 mount;   // current struct mount
+  __u32 n;       // dentries collected
+  __u32 off;     // bytes written to cwd
+  __u32 done;    // 1: reached the root
+  __u32 failed;  // 1: incomplete
+};
+
+static long cwd_collect(__u64 index, void *ctx) {
+  struct cwd_walk *w = ctx;
+  __u32 zero = 0;
+  struct cwd_scratch *s = bpf_map_lookup_elem(&cwd_scratch, &zero);
+  if (!s) {
+    w->failed = 1;
+    return 1;
+  }
+  struct dentry *d = (struct dentry *)w->dentry;
+  struct mount *m = (struct mount *)w->mount;
+  struct dentry *root = BPF_CORE_READ(m, mnt.mnt_root);
+  if (d == root) {
+    struct mount *parent_mount = BPF_CORE_READ(m, mnt_parent);
+    if (parent_mount == m) {
+      w->done = 1;
+      return 1;
+    }
+    w->dentry = (__u64)BPF_CORE_READ(m, mnt_mountpoint);
+    w->mount = (__u64)parent_mount;
+    return 0;
+  }
+  struct dentry *parent = BPF_CORE_READ(d, d_parent);
+  if (parent == d) {
+    w->done = 1;
+    return 1;
+  }
+  __u32 n = w->n;
+  if (n >= AT_CWD_DEPTH) {
+    return 1;
+  }
+  s->dentries[n] = (__u64)d;
+  w->n = n + 1;
+  w->dentry = (__u64)parent;
+  return 0;
+}
+
+static long cwd_write(__u64 index, void *ctx) {
+  struct cwd_walk *w = ctx;
+  __u32 zero = 0;
+  struct cwd_scratch *s = bpf_map_lookup_elem(&cwd_scratch, &zero);
+  struct at_file_change *p = bpf_map_lookup_elem(&pending_changes, &w->id);
+  if (!s || !p || index >= w->n) {
+    w->failed = 1;
+    return 1;
+  }
+  __u32 idx = w->n - 1 - (__u32)index;
+  __u32 off = w->off;
+  if (idx >= AT_CWD_DEPTH || off >= AT_PATH_MAX - 1) {
+    w->failed = 1;
+    return 1;
+  }
+  struct dentry *cur = (struct dentry *)s->dentries[idx];
+  p->cwd[off & (AT_PATH_MAX - 1)] = '/';
+  off++;
+  const unsigned char *name = BPF_CORE_READ(cur, d_name.name);
+  long r = bpf_probe_read_kernel_str(&p->cwd[off & (AT_PATH_MAX - 1)], AT_CWD_NAME_MAX, name);
+  if (r <= 0) {
+    w->failed = 1;
+    return 1;
+  }
+  w->off = off + (__u32)r - 1;
+  return 0;
+}
+
 // Writes the current working directory into p->cwd by walking dentries up
 // to the root, crossing mounts. Called only when a path argument is
 // relative to the working directory.
 static __always_inline void read_cwd(struct at_file_change *p) {
-  __u32 zero = 0;
-  struct cwd_scratch *s = bpf_map_lookup_elem(&cwd_scratch, &zero);
-  if (!s) {
+  struct task_struct *task = bpf_get_current_task_btf();
+  struct vfsmount *vm = BPF_CORE_READ(task, fs, pwd.mnt);
+  struct cwd_walk w = {};
+  w.id = bpf_get_current_pid_tgid();
+  w.dentry = (__u64)BPF_CORE_READ(task, fs, pwd.dentry);
+  w.mount = (__u64)((char *)vm - bpf_core_field_offset(struct mount, mnt));
+  bpf_loop(AT_CWD_DEPTH * 2, cwd_collect, &w, 0);
+  if (!w.done) {
+    p->cwd_truncated = 1;
     return;
   }
-  struct task_struct *task = bpf_get_current_task_btf();
-  struct dentry *d = BPF_CORE_READ(task, fs, pwd.dentry);
-  struct vfsmount *vm = BPF_CORE_READ(task, fs, pwd.mnt);
-  struct mount *m = (struct mount *)((char *)vm - bpf_core_field_offset(struct mount, mnt));
-  __u32 n = 0;
-  __u8 complete = 0;
-  for (int i = 0; i < AT_CWD_DEPTH * 2; i++) {
-    struct dentry *root = BPF_CORE_READ(m, mnt.mnt_root);
-    if (d == root) {
-      struct mount *parent_mount = BPF_CORE_READ(m, mnt_parent);
-      if (parent_mount == m) {
-        complete = 1;
-        break;
-      }
-      d = BPF_CORE_READ(m, mnt_mountpoint);
-      m = parent_mount;
-      continue;
-    }
-    struct dentry *parent = BPF_CORE_READ(d, d_parent);
-    if (parent == d) {
-      complete = 1;
-      break;
-    }
-    if (n >= AT_CWD_DEPTH) {
-      break;
-    }
-    s->dentries[n] = (__u64)d;
-    n++;
-    d = parent;
-  }
-  __u32 off = 0;
-  for (int j = 0; j < AT_CWD_DEPTH; j++) {
-    if ((__u32)j >= n) {
-      break;
-    }
-    __u32 idx = n - 1 - (__u32)j;
-    if (idx >= AT_CWD_DEPTH || off >= AT_PATH_MAX) {
-      complete = 0;
-      break;
-    }
-    struct dentry *cur = (struct dentry *)s->dentries[idx];
-    p->cwd[off & (AT_PATH_MAX - 1)] = '/';
-    off++;
-    const unsigned char *name = BPF_CORE_READ(cur, d_name.name);
-    long r = bpf_probe_read_kernel_str(&p->cwd[off & (AT_PATH_MAX - 1)], AT_CWD_NAME_MAX, name);
-    if (r <= 0) {
-      complete = 0;
-      break;
-    }
-    off += (__u32)r - 1;
-  }
-  if (n == 0) {
+  if (w.n == 0) {
     p->cwd[0] = '/';
-    off = 1;
+    p->cwd[1] = 0;
+    p->cwd_len = 1;
+    return;
   }
-  if (off >= AT_PATH_MAX) {
-    off = AT_PATH_MAX - 1;
-    complete = 0;
+  bpf_loop(w.n, cwd_write, &w, 0);
+  __u32 off = w.off;
+  if (w.failed || off >= AT_PATH_MAX) {
+    p->cwd_truncated = 1;
+    return;
   }
   p->cwd[off & (AT_PATH_MAX - 1)] = 0;
   p->cwd_len = off;
-  p->cwd_truncated = complete ? 0 : 1;
 }
 
 static __always_inline int needs_cwd(const char *path, __u32 len, int dfd) {

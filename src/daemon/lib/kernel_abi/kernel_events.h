@@ -26,6 +26,7 @@ enum at_event_type {
   AT_EVENT_FILE_OPEN = 4,
   AT_EVENT_FILE_CLOSE = 5,
   AT_EVENT_FILE_CHANGE = 6,
+  AT_EVENT_CWD = 7, /* working directory of the thread's next failed open */
 };
 
 struct at_event_header {
@@ -144,6 +145,16 @@ struct at_file_change {
   char new_path[AT_PATH_MAX]; /* rename only */
   /* Working directory at the call, read when a path is relative to it: the
    * process may have exited before user space could read /proc/<pid>/cwd. */
+  char cwd[AT_PATH_MAX + AT_CWD_NAME_MAX];
+};
+
+/* Sent just before an AT_EVENT_FILE_OPEN that failed with a path relative to
+ * the working directory, from the same thread: the directory at the call. */
+struct at_cwd {
+  struct at_event_header header;
+  __u32 len;    /* bytes in cwd without NUL, 0 if not read */
+  __u16 status; /* enum at_cwd_status */
+  __u16 depth;  /* path components collected */
   char cwd[AT_PATH_MAX + AT_CWD_NAME_MAX];
 };
 

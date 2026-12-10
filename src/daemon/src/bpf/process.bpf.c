@@ -279,6 +279,9 @@ int BPF_PROG(on_file_open, struct file *file) {
   return 0;
 }
 
+static __always_inline void emit_open_cwd(__u32 session_id, struct bpf_pidns_info *ns,
+                                          __u64 start_ns);
+
 SEC("fexit/do_sys_openat2")
 int BPF_PROG(on_open_exit, int dfd, const char *filename, struct open_how *how, long ret) {
   __u64 id = bpf_get_current_pid_tgid();
@@ -294,6 +297,16 @@ int BPF_PROG(on_open_exit, int dfd, const char *filename, struct open_how *how, 
   struct task_struct *task = bpf_get_current_task_btf();
   __u64 start_ns = leader_start_time(task);
   __u32 session_id = p->session_id;
+
+  // A failed open with a path relative to the working directory: send the
+  // directory at the call first (records from one thread stay in order).
+  if (ret < 0 && !p->have_file && dfd == AT_FDCWD_VALUE) {
+    char first = 0;
+    bpf_probe_read_user(&first, 1, (const void *)p->filename);
+    if (first != 0 && first != '/') {
+      emit_open_cwd(session_id, &ns, start_ns);
+    }
+  }
 
   struct at_file_open *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
   if (!e) {
@@ -589,13 +602,15 @@ static long cwd_write(__u64 index, void *ctx) {
 // Writes the current working directory into p->cwd (sets cwd_truncated if
 // it could not be read completely). Called only when a path argument is
 // relative to the working directory.
-static __always_inline void read_cwd(struct at_file_change *p) {
+// Walks the current working directory into the per-CPU walk buffer; returns
+// it (cwd in w->cwd, length w->off) or 0, with the status and depth.
+static __always_inline struct cwd_walk *walk_cwd(__u16 *status, __u16 *depth) {
   __u32 zero = 0;
   struct cwd_walk *w = bpf_map_lookup_elem(&cwd_walks, &zero);
+  *depth = 0;
   if (!w) {
-    p->cwd_truncated = 1;
-    p->cwd_status = AT_CWD_NO_SCRATCH;
-    return;
+    *status = AT_CWD_NO_SCRATCH;
+    return 0;
   }
   struct task_struct *task = bpf_get_current_task_btf();
   struct vfsmount *vm = BPF_CORE_READ(task, fs, pwd.mnt);
@@ -610,11 +625,10 @@ static __always_inline void read_cwd(struct at_file_change *p) {
   w->done = 0;
   w->failed = 0;
   bpf_loop(AT_CWD_DEPTH * 2, cwd_collect, 0, 0);
-  p->cwd_depth = (__u16)w->n;
+  *depth = (__u16)w->n;
   if (!w->done) {
-    p->cwd_truncated = 1;
-    p->cwd_status = AT_CWD_NOT_DONE;
-    return;
+    *status = AT_CWD_NOT_DONE;
+    return 0;
   }
   if (w->n == 0) {
     w->cwd[0] = '/';
@@ -624,14 +638,53 @@ static __always_inline void read_cwd(struct at_file_change *p) {
   }
   __u32 off = w->off;
   if (w->failed || off == 0 || off >= AT_PATH_MAX) {
-    p->cwd_truncated = 1;
-    p->cwd_status = w->failed ? AT_CWD_WRITE_FAILED : AT_CWD_TOO_LONG;
-    return;
+    *status = w->failed ? AT_CWD_WRITE_FAILED : AT_CWD_TOO_LONG;
+    return 0;
   }
   w->cwd[off & (AT_PATH_MAX - 1)] = 0;
+  *status = AT_CWD_OK;
+  return w;
+}
+
+// Writes the current working directory into p->cwd (sets cwd_truncated if
+// it could not be read completely). Called only when a path argument is
+// relative to the working directory.
+static __always_inline void read_cwd(struct at_file_change *p) {
+  __u16 status = 0;
+  __u16 depth = 0;
+  struct cwd_walk *w = walk_cwd(&status, &depth);
+  p->cwd_status = status;
+  p->cwd_depth = depth;
+  if (!w) {
+    p->cwd_truncated = 1;
+    return;
+  }
   bpf_probe_read_kernel(p->cwd, AT_PATH_MAX, w->cwd);
-  p->cwd_len = off;
-  p->cwd_status = AT_CWD_OK;
+  p->cwd_len = w->off;
+}
+
+// Sends the working directory ahead of a failed open with a relative path
+// (the open record itself stays small).
+static __always_inline void emit_open_cwd(__u32 session_id, struct bpf_pidns_info *ns,
+                                          __u64 start_ns) {
+  struct at_cwd *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e) {
+    count_drop(session_id);
+    return;
+  }
+  fill_header(&e->header, AT_EVENT_CWD, session_id, ns->tgid, ns->pid, start_ns);
+  __u16 status = 0;
+  __u16 depth = 0;
+  struct cwd_walk *w = walk_cwd(&status, &depth);
+  e->status = status;
+  e->depth = depth;
+  e->len = 0;
+  e->cwd[0] = 0;
+  if (w) {
+    bpf_probe_read_kernel(e->cwd, AT_PATH_MAX, w->cwd);
+    e->len = w->off;
+  }
+  bpf_ringbuf_submit(e, 0);
 }
 
 static __always_inline int needs_cwd(const char *path, __u32 len, int dfd) {

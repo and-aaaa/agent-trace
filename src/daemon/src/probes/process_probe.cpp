@@ -109,6 +109,13 @@ int ProcessProbe::on_record(void* context, void* data, std::size_t size) {
       }
       break;
     }
+    case AT_EVENT_CWD: {
+      auto record = std::make_unique<at_cwd>();
+      if (copy_record(data, size, *record) && self->handlers_->cwd) {
+        self->handlers_->cwd(*record);
+      }
+      break;
+    }
     case AT_EVENT_FILE_CHANGE: {
       auto record = std::make_unique<at_file_change>();
       if (copy_record(data, size, *record) && self->handlers_->file_change) {

@@ -200,6 +200,7 @@ int run_daemon(const Options& options) {
         .file_open = [&](const at_file_open& r) { registry.on_file_open(r); },
         .file_close = [&](const at_file_close& r) { registry.on_file_close(r); },
         .file_change = [&](const at_file_change& r) { registry.on_file_change(r); },
+        .cwd = [&](const at_cwd& r) { registry.on_cwd(r); },
     };
     constexpr std::chrono::seconds kLossInterval(2);
     constexpr std::chrono::seconds kIoInterval(1);  // REQ-FILE-2: at least every 2 s

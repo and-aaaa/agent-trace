@@ -2,6 +2,7 @@
 // and the registry (root only; `sudo make test-privileged` after
 // `make build-tests`). Only fake values are written to the test files.
 #include <fcntl.h>
+#include <grp.h>
 #include <gtest/gtest.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -130,6 +131,7 @@ void run_session(
       .file_open = [&](const at_file_open& r) { registry.on_file_open(r); },
       .file_close = [&](const at_file_close& r) { registry.on_file_close(r); },
       .file_change = [&](const at_file_change& r) { registry.on_file_change(r); },
+      .cwd = [&](const at_cwd& r) { registry.on_cwd(r); },
   };
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
   while (registry.is_active(session->id()) && std::chrono::steady_clock::now() < deadline) {
@@ -417,6 +419,68 @@ TEST(FileProbeTest, SameRelativeDeleteInTwoDirectoriesIsDistinguished) {
   }
   const std::vector<std::string> expected = {a + "/target.txt", b + "/target.txt"};
   EXPECT_EQ(deleted, expected);
+}
+
+// REQ-FILE-1/3: failed opens and creates with the same relative path in two
+// working directories, as an unprivileged user: a missing file (ENOENT), a
+// file without permission (EACCES) and a file in a missing directory
+// (ENOENT, a failed create). Each is recorded with its directory at the call
+// and its own result, even though the process moves to "/" afterwards.
+TEST(FileProbeTest, FailedOpensInTwoDirectoriesAreDistinguished) {
+  ASSERT_EQ(geteuid(), 0U) << "run with sudo";
+  const TempDir dir;
+  ASSERT_FALSE(dir.path().empty());
+  ASSERT_EQ(chmod(dir.path().c_str(), 0755), 0);
+  const std::string a = dir.path() + "/project-a";
+  const std::string b = dir.path() + "/project-b";
+  for (const std::string& d : {a, b}) {
+    ASSERT_EQ(mkdir(d.c_str(), 0755), 0);
+    write_file(d + "/locked.txt", "fake");
+    ASSERT_EQ(chmod((d + "/locked.txt").c_str(), 0), 0);
+  }
+  auto rules = rules::RuleSet::parse("", "empty.toml");
+  ASSERT_TRUE(rules.has_value());
+  const auto body = [a, b] {
+    constexpr gid_t kNobody = 65534;
+    if (setgroups(0, nullptr) != 0 || setgid(kNobody) != 0 || setuid(kNobody) != 0) {
+      return 1;
+    }
+    for (const std::string& d : {a, b}) {
+      if (chdir(d.c_str()) != 0) {
+        return 2;
+      }
+      if (open("missing.txt", O_RDONLY | O_CLOEXEC) >= 0 ||
+          open("locked.txt", O_RDONLY | O_CLOEXEC) >= 0 ||
+          open("nodir/new.txt", O_CREAT | O_WRONLY | O_CLOEXEC, 0600) >= 0) {
+        return 3;
+      }
+    }
+    return chdir("/") == 0 ? 0 : 4;
+  };
+  Recording run;
+  ASSERT_NO_FATAL_FAILURE(run_session(body, *rules, run));
+  EXPECT_EQ(run.exit_code, 0);
+  std::vector<std::string> opens;
+  std::vector<std::string> creates;
+  for (const v1::Event& e : run.events) {
+    if (e.has_file_open() && e.file_open().result() < 0) {
+      opens.push_back(e.file_open().path() + " " + std::to_string(e.file_open().result()));
+    }
+    if (e.has_file_change() && e.file_change().op() == v1::FileChange::OP_CREATE) {
+      creates.push_back(e.file_change().path() + " " + std::to_string(e.file_change().result()));
+    }
+  }
+  const auto ok = [](const std::string& d, const char* name, int result) {
+    return d + "/" + name + " " + std::to_string(result);
+  };
+  const std::vector<std::string> expected_opens = {
+      ok(a, "missing.txt", -ENOENT), ok(a, "locked.txt", -EACCES), ok(a, "nodir/new.txt", -ENOENT),
+      ok(b, "missing.txt", -ENOENT), ok(b, "locked.txt", -EACCES), ok(b, "nodir/new.txt", -ENOENT),
+  };
+  const std::vector<std::string> expected_creates = {ok(a, "nodir/new.txt", -ENOENT),
+                                                     ok(b, "nodir/new.txt", -ENOENT)};
+  EXPECT_EQ(opens, expected_opens);
+  EXPECT_EQ(creates, expected_creates);
 }
 
 TEST(FileProbeTest, OpenFilesListsAFileOnlyWhileItIsOpen) {

@@ -17,6 +17,7 @@ namespace {
 
 namespace v1 = ::agenttrace::v1;
 using session::Registry;
+using testing::cwd_record;
 using testing::exec_record;
 using testing::exit_record;
 using testing::file_change_record;
@@ -170,14 +171,16 @@ TEST_F(RegistryFileTest, HomeGlobUsesTheSessionOwnersHome) {
 }
 
 // A failed open: -errno, no fd, a relative best-effort path resolved against
-// the working directory; no alert (DEC-037), nothing in Open Files.
+// the working directory the probe read at the call; no alert (DEC-037),
+// nothing in Open Files.
 TEST_F(RegistryFileTest, FailedOpen) {
   const std::string id = start();
+  registry_.on_cwd(cwd_record(1, kRootPid, "/srv/at-call"));
   registry_.on_file_open(
       file_open_record(1, kRootPid, kRootStartNs, 2000, ".env", O_RDONLY, -ENOENT, 0, true));
   const auto e = events();
   ASSERT_EQ(e.size(), 2U);
-  EXPECT_EQ(e[1].file_open().path(), "/home/demo/project/.env");
+  EXPECT_EQ(e[1].file_open().path(), "/srv/at-call/.env");
   EXPECT_EQ(e[1].file_open().result(), -ENOENT);
   EXPECT_EQ(e[1].file_open().fd(), -1);
   EXPECT_TRUE(e[1].file_open().path_best_effort());
@@ -265,6 +268,7 @@ TEST_F(RegistryFileTest, FileChanges) {
   registry_.on_file_open(created);
   registry_.on_file_open(file_open_record(1, kRootPid, kRootStartNs, 2001, "/srv/old.txt",
                                           O_CREAT | O_WRONLY, 4, kFile + 8));  // existed
+  registry_.on_cwd(cwd_record(1, kRootPid, "/home/demo/project"));
   registry_.on_file_open(
       file_open_record(1, kRootPid, kRootStartNs, 2002, "nodir/x", O_CREAT, -ENOENT, 0, true));
   registry_.on_file_change(file_change_record(1, kRootPid, kRootStartNs, 3000, AT_CHANGE_RENAME,
@@ -297,6 +301,32 @@ TEST_F(RegistryFileTest, FileChanges) {
   EXPECT_EQ(changes[3].result(), -ENOENT);
   EXPECT_EQ(changes[4].op(), v1::FileChange::OP_TRUNCATE);
   EXPECT_EQ(changes[4].path(), "/srv/new.txt");  // fd 3 of this process
+}
+
+// A failed open joins only with the directory read by the probe for that
+// thread's open; without it (or when it was unreadable) the path stays
+// relative rather than taking /proc's cwd (/home/demo/project here).
+TEST_F(RegistryFileTest, FailedOpenWithoutProbeDirectoryStaysRelative) {
+  start();
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2000, "a.txt", O_RDONLY, -ENOENT, 0, true));
+  registry_.on_cwd(cwd_record(1, kRootPid, "", AT_CWD_NOT_DONE));
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2001, "b.txt", O_RDONLY, -EACCES, 0, true));
+  registry_.on_cwd(cwd_record(1, kRootPid, "/srv/one"));
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2002, "c.txt", O_RDONLY, -ENOENT, 0, true));
+  // The directory is used once: the next open does not reuse it.
+  registry_.on_file_open(
+      file_open_record(1, kRootPid, kRootStartNs, 2003, "d.txt", O_RDONLY, -ENOENT, 0, true));
+  std::vector<std::string> paths;
+  for (const v1::Event& e : events()) {
+    if (e.has_file_open()) {
+      paths.push_back(e.file_open().path());
+    }
+  }
+  const std::vector<std::string> expected = {"a.txt", "b.txt", "/srv/one/c.txt", "d.txt"};
+  EXPECT_EQ(paths, expected);
 }
 
 // Paths are joined only with the working directory read by the probe at the

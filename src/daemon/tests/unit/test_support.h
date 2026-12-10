@@ -208,4 +208,17 @@ inline at_file_change file_change_record(std::uint32_t session_index, std::uint3
   return r;
 }
 
+inline at_cwd cwd_record(std::uint32_t session_index, std::uint32_t tid, const std::string& cwd,
+                         std::uint16_t status = AT_CWD_OK) {
+  at_cwd r{};
+  r.header.type = AT_EVENT_CWD;
+  r.header.session_id = session_index;
+  r.header.tgid = tid;
+  r.header.tid = tid;
+  r.status = status;
+  cwd.copy(r.cwd, sizeof(r.cwd) - 1);
+  r.len = static_cast<std::uint32_t>(cwd.size());
+  return r;
+}
+
 }  // namespace agenttrace::testing

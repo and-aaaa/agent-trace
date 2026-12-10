@@ -124,6 +124,8 @@ class Registry {
   void on_file_open(const at_file_open& record);
   void on_file_close(const at_file_close& record);
   void on_file_change(const at_file_change& record);
+  // The working directory of the thread's next failed open (AT_EVENT_CWD).
+  void on_cwd(const at_cwd& record);
   // Emits a non-final FileIoSummary for each open regular-file handle whose
   // counters changed since the last summary (call at least every 2 s).
   void report_io();
@@ -195,6 +197,9 @@ class Registry {
   bool accepting_ = true;
   std::uint32_t next_index_ = 1;
   std::unordered_map<std::uint32_t, Active> active_;  // by kernel index
+  // From on_cwd, consumed by the same thread's next file open: the
+  // directory, empty if the probe could not read it.
+  std::unordered_map<std::uint32_t, std::string> pending_cwd_;  // by tid
 };
 
 }  // namespace agenttrace::session

@@ -327,15 +327,18 @@ void Registry::on_file_open(const at_file_open& record) {
   // path_len counts the final NUL.
   const std::uint32_t path_len = record.path_len > 0 ? record.path_len - 1 : 0;
   std::string path(bounded(record.path, path_len, AT_PATH_MAX));
-  if (record.path_best_effort != 0 && !path.starts_with('/')) {
-    // A failed open: the syscall argument, resolved against the working
-    // directory (best effort; a directory fd argument is not followed).
-    std::string cwd = procfs_.cwd(record.header.tgid);
-    if (!cwd.empty()) {
-      path = cwd + (cwd.ends_with('/') ? "" : "/") + path;
-    }
-  }
   const std::scoped_lock lock(mutex_);
+  // The directory the probe read at a failed open's call, sent just before
+  // this record by the same thread. Without it (unreadable, or relative to
+  // another directory fd) the path stays relative: no guessed base (DEC-043).
+  std::string cwd;
+  if (auto it = pending_cwd_.find(record.header.tid); it != pending_cwd_.end()) {
+    cwd = std::move(it->second);
+    pending_cwd_.erase(it);
+  }
+  if (record.path_best_effort != 0 && !path.starts_with('/')) {
+    path = absolute(std::move(path), AT_FDCWD_VALUE, cwd);
+  }
   Active* active = find_by_index(record.header.session_id);
   if (active == nullptr) {
     return;
@@ -378,6 +381,18 @@ void Registry::on_file_open(const at_file_open& record) {
     c->set_result(created ? 0 : record.result);
     emit(*active, std::move(change));
   }
+}
+
+void Registry::on_cwd(const at_cwd& record) {
+  std::string cwd;
+  if (record.status == AT_CWD_OK) {
+    cwd = std::string(bounded(record.cwd, record.len, sizeof(record.cwd)));
+  } else {
+    log_warn("file open: working directory not read (status " + std::to_string(record.status) +
+             ", depth " + std::to_string(record.depth) + "); path kept relative");
+  }
+  const std::scoped_lock lock(mutex_);
+  pending_cwd_[record.header.tid] = std::move(cwd);
 }
 
 void Registry::on_file_change(const at_file_change& record) {

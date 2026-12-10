@@ -282,8 +282,10 @@ int BPF_PROG(on_file_open, struct file *file) {
 static __always_inline void emit_open_cwd(__u32 session_id, struct bpf_pidns_info *ns,
                                           __u64 start_ns);
 
+// do_sys_openat2 returns int (kernel 6.18 BTF): read as long, a negative
+// result has zero upper bits and looks positive.
 SEC("fexit/do_sys_openat2")
-int BPF_PROG(on_open_exit, int dfd, const char *filename, struct open_how *how, long ret) {
+int BPF_PROG(on_open_exit, int dfd, const char *filename, struct open_how *how, int ret) {
   __u64 id = bpf_get_current_pid_tgid();
   struct pending_open *p = bpf_map_lookup_elem(&pending_opens, &id);
   if (!p) {

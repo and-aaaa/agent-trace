@@ -108,7 +108,7 @@
 ## 2026-12-09 — FEAT-000 도구 버전, 작업 사본 이전, FEAT-001 빌드·일반 권한 테스트
 
 ### 작업 사본 이전 (D-3)
-- `cp -a /mnt/c/Users/ASUS/OneDrive/Desktop/Work/agent-trace ~/agent-trace` (대상이 없음을 먼저 확인). OneDrive 원본은 이후 수정하지 않음.
+- `cp -a <Windows 원본 폴더> ~/agent-trace` (대상이 없음을 먼저 확인). OneDrive 원본은 이후 수정하지 않음.
 - 복사 직후 `git diff --summary`: `.gitmodules` mode 100644→100755 1건 → 그 파일만 `chmod 644`. `git diff --cached --summary`는 원본과 동일(.gitmodules 100644, gitlink 2개 160000).
 - 추적되지 않는 파일은 drvfs에서 온 0777 그대로(스크립트 없음, Git 모드 기록 없음). 첫 `git add` 전에 처리 필요.
 - 편집 경로: Claude는 Windows scratchpad `stage/`에서 편집 → `push.sh`로 `~/agent-trace`에 복사(신규 0644, 기존 파일은 모드 유지). 빌드·테스트는 WSL `~/agent-trace`에서만 실행.
@@ -462,7 +462,7 @@ RUN ② 읽기: `agent-trace run -- cat .env`
 
 - `feature/001-daemon-build-skeleton`을 `feature/002-file-alerts`로 fast-forward(`a01a38a`). 이전 검증 시점은 로컬 브랜치 `verified/stage1-run`(`4f45a9a`). push 없음.
 - `~/agent-trace` 클린 재빌드: `make clean` 0 → `make` 0 → `make test` 0(데몬 58, 모니터 20) → `make build-tests` 0. 버전 `a01a38a-dirty`(dirty = DEC-023 파일 모드 표시 7건, 내용 차이 없음).
-- 작업본 모니터 PID 155491: 종료 직전 실행 파일 `/home/dev/agent-trace/.wt/alerts/build/monitor/agent-trace`, 명령줄 `monitor --no-open` 확인 후 그 PID만 종료. 제출 사본 모니터를 PID 170654로 시작.
+- 작업본 모니터 PID 155491: 종료 직전 실행 파일 `~/agent-trace/.wt/alerts/build/monitor/agent-trace`, 명령줄 `monitor --no-open` 확인 후 그 PID만 종료. 제출 사본 모니터를 PID 170654로 시작.
 - 사용자: `~/agent-trace`에서 `sudo build/daemon/agent-traced --rules /tmp/agent-trace-demo/my-rules.toml --db /var/lib/agent-trace/alerts-test.db` → `10 rule(s) loaded`, `probes attached`. (첫 시도는 붙여넣기 줄바꿈으로 `--db` 경로가 빠져 사용법 오류로 끝남; 실행된 것 없음.) 그 전 한 번은 작업본 데몬(`ad88676`)으로 같은 RUN을 했고, 그 결과는 README 근거로 쓰지 않음.
 - `agent-trace daemon status` → `version a01a38a-dirty`. 테스트 규칙 `demo-notes`(기본 9개 + 1, warn, `/tmp/agent-trace-demo/notes.txt` 읽기 모드):
   - `agent-trace run -- cat notes.txt` → 세션 `01a25d92-81c9-7364-8a99-c4cd7f7a1d07`, exit 0, `ended: 71 events, 1 alerts (0 critical), loss: none`.

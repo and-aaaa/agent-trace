@@ -43,7 +43,7 @@
 - PID는 agent-traced가 실행되는 PID namespace 기준이다(DEC-005).
 
 ## 작업 환경
-- 작업 사본: WSL Ubuntu-24.04 `~/agent-trace`. 빌드·테스트는 여기서만 한다. Windows OneDrive의 원본 폴더은 보존하고 수정하지 않는다(DEC-007).
+- 작업 사본: WSL Ubuntu-24.04 `~/agent-trace`. 빌드·테스트는 여기서만 한다. Windows OneDrive의 원본 폴더는 보존하고 수정하지 않는다(DEC-007).
 - Windows Git Bash에서 WSL 명령 실행: 스크립트 파일을 만들고 `MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu-24.04 -- bash /mnt/c/.../script.sh`. 인라인 `bash -c '...$var...'`는 변수가 사라진다.
 - `\\wsl.localhost\...` 경로로 파일을 편집하면 기존 0777 파일이 0644로 바뀔 수 있다. 권한을 유지해야 하는 파일은 WSL 안에서 `sed -i` 등으로 고치고, 바뀐 경우 DEV_LOG에 남긴다.
 - 커밋·푸시는 사용자가 요청할 때만 한다. 브랜치는 `feature/<NNN>-<slug>`.

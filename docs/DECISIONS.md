@@ -31,7 +31,7 @@
 ### D-3. 작업 사본 위치 (2026-12-09)
 - 질문: 빌드·수정은 어느 경로에서 하는가? (P-7)
 - 원문 근거: PRD에 명시 없음(내부 운영 사항). FEAT-001 acceptance "find build -user root prints nothing", 빌드 출력은 build/ 아래.
-- 선택한 답: WSL의 `~/agent-trace`(ext4)를 작업 사본으로 한다. Windows OneDrive의 원본 폴더은 복사 시점 상태로 보존하고 이후 수정하지 않는다.
+- 선택한 답: WSL의 `~/agent-trace`(ext4)를 작업 사본으로 한다. Windows OneDrive의 원본 폴더는 복사 시점 상태로 보존하고 이후 수정하지 않는다.
 - 이유: 사용자 결정. drvfs(/mnt/c)의 권한 비트(0777)·성능·OneDrive 동기화 문제를 피함.
 - 복사 결과: `cp -a`로 `.git` 포함 복사. 복사 직후 `git diff --summary`에서 `.gitmodules` 1건만 모드 차이(100644→100755) → 그 파일만 0644로 복구. 이후 `git status --short`가 원본과 동일. 추적되지 않는 파일(소스·문서·PDF)은 Git 모드 기록이 없어 0777 그대로 둠(스크립트 없음) → 첫 `git add` 전에 처리 방법 확인 필요.
 - 영향: 모든 빌드·테스트 명령의 실행 위치.

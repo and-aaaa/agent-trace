@@ -4,6 +4,10 @@ Linux에서 명령 하나와 그 자식 프로세스들이 실제로 한 일을 
 
 `PRD.md`를 바탕으로 만든 과제용 프로토타입이다. 지금 되는 것과 빠진 것은 [구현 현황](#구현-현황)에 정리했다.
 
+> **포트폴리오 요약:** 문제·구조·기술적 해결·검증 결과는 [`PORTFOLIO.md`](PORTFOLIO.md)에 정리했다. 설치 없이 보는 공개 데모: https://and-aaaa.github.io/agent-trace-demo/
+
+![민감 파일을 실제로 읽은 경우의 경고 카드](docs/images/alert-read.png)
+
 관련 문서: `PRD.md`(제공된 PRD를 PDF에서 변환한 원문, 수정하지 않음), `DECISION.md`(PRD의 빈칸·해석, 사용자 결정, Claude의 가정), `docs/DEV_LOG.md`(실행한 모든 명령과 결과), `CLAUDE.md`(이 과제의 작업 규칙).
 
 ---

@@ -1,7 +1,8 @@
 # agent-trace — AI 에이전트가 내 컴퓨터에서 실제로 한 일을 커널에서 기록하는 도구
 
-> 수업 과제 · 2026-12-09 ~ 12-10 (2일) · Linux eBPF · C++23 · Rust/WebAssembly
-> 공개 데모(설치 없이 예시 데이터): https://and-aaaa.github.io/agent-trace-demo/
+> **수업 과제** · 2026-12-09 ~ 12-10 (2일) · Linux eBPF · C++23 · Rust/WebAssembly
+>
+> **공개 데모**(설치 없이 예시 데이터로 보기): https://and-aaaa.github.io/agent-trace-demo/
 
 ![민감 파일을 실제로 읽은 경우의 경고 카드](docs/images/alert-read.png)
 
@@ -16,22 +17,20 @@ AI 에이전트에게 작업을 맡기면 에이전트가 무엇을 실행하고
 ## 구조
 
 ```mermaid
-flowchart LR
-  subgraph user["일반 사용자 권한"]
-    CLI["agent-trace run / stop<br/>(Rust CLI)"]
-    MON["agent-trace monitor<br/>(axum, 127.0.0.1 전용)"]
-    WEB["대시보드<br/>(Dioxus → WebAssembly)"]
+flowchart TB
+  subgraph U["일반 사용자 권한"]
+    direction LR
+    WEB["대시보드<br/>Dioxus · WebAssembly"] -->|"HTTP · Host 검사"| MON["agent-trace monitor<br/>axum · 127.0.0.1 전용"]
+    CLI["agent-trace run · stop<br/>Rust CLI"]
   end
-  subgraph root["root 권한"]
-    D["agent-traced<br/>(C++23 데몬)"]
-    DB[("SQLite<br/>0600 root")]
+  subgraph R["root 권한"]
+    direction LR
+    D["agent-traced<br/>C++23 데몬"] -->|"규칙 평가 후 저장"| DB[("SQLite<br/>0600 root")]
   end
-  K["Linux 커널<br/>eBPF CO-RE 프로그램"]
-  CLI -- "gRPC / Unix 소켓<br/>세션 시작·중지" --> D
-  K -- "ring buffer" --> D
-  D -- "규칙 평가 후 저장" --> DB
-  MON -- "gRPC / Unix 소켓<br/>조회" --> D
-  WEB -- "HTTP (Host 검사)" --> MON
+  K["Linux 커널<br/>eBPF CO-RE"]
+  CLI -->|"gRPC · Unix 소켓<br/>세션 시작·중지"| D
+  MON -->|"gRPC · Unix 소켓<br/>조회"| D
+  K -->|"ring buffer"| D
 ```
 
 - **수집**: fentry/fexit·BTF tracepoint 훅 24개(`sched_process_fork/exec/exit`, `do_sys_openat2`, `vfs_read/readv/write`, `do_unlinkat`, `do_renameat2`, `truncate` 등). 세션에 속한 프로세스만 커널 안에서 걸러 낸다.
@@ -40,23 +39,28 @@ flowchart LR
 
 ## 기술적으로 어려웠던 점과 해결
 
-**1. "열었다"와 "읽었다"를 구분하기**
+### 1. "열었다"와 "읽었다"를 구분하기
+
 파일을 연 것만으로 경고를 내면 오탐이 많고, 읽기마다 이벤트를 내면 이벤트가 폭증한다. 열린 파일 핸들별로 읽기 횟수·바이트를 **커널 안에서 합산**해 닫을 때 한 번만 내보내고, 모니터가 경고와 그 합계를 연결해 `Sensitive file opened` / `Sensitive file read`(예: "Read 40 bytes in 2 read calls")를 가른다.
 
 | 열기만 한 경우 | 실제로 읽은 경우 |
 |---|---|
 | ![열기만 함](docs/images/alert-opened.png) | ![실제로 읽음](docs/images/alert-read.png) |
 
-**2. 경로를 추정하지 않기**
+### 2. 경로를 추정하지 않기
+
 상대 경로를 나중에 `/proc/<pid>/cwd`로 풀면, 그 사이 프로세스가 폴더를 옮기거나 끝나서 **틀린 파일**을 가리킬 수 있다. 시스템 호출 시점에 커널에서 작업 폴더를 읽어 절대 경로로 만들고, 기준 폴더를 알 수 없는 경우(`openat(dirfd, …)` 등)는 추측하지 않고 "relative path only; base directory unknown"으로 표시했다. 같은 이름의 파일을 두 폴더에서 지우는 특권 테스트로 확인했다.
 
-**3. 이미 닫힌 파일이 "열린 파일" 목록에 남는 버그**
+### 3. 이미 닫힌 파일이 "열린 파일" 목록에 남는 버그
+
 라이브러리처럼 `mmap` 후 fd를 닫은 파일은 커널의 마지막 해제(`__fput`)가 늦게 와서 목록에 계속 남았다. `close` 시스템 호출에 fentry를 걸고 `task->files->fdt->fd[fd]`로 실제 파일 객체를 찾아 fd 단위로 닫힘을 기록해 해결했다. `/proc/<pid>/fd`와 같은 순간을 비교해 브라우저에서 확인했다(매핑만 남은 라이브러리 17개가 더 이상 표시되지 않음).
 
-**4. 관찰 도구가 대상을 망가뜨리지 않기**
+### 4. 관찰 도구가 대상을 망가뜨리지 않기
+
 세션 중지는 **기록만** 멈추고 실행 중인 프로그램은 건드리지 않는다. 대시보드의 Stop 버튼은 확인창을 거친다. 중지 뒤에도 명령은 계속 실행되고 저장된 이벤트 수는 변하지 않는 것을 확인했다.
 
-**5. 권한 분리와 개인정보**
+### 5. 권한 분리와 개인정보
+
 - root는 수집 데몬만. CLI와 대시보드는 일반 사용자. DB는 `0600 root`.
 - 대시보드는 `127.0.0.1`에만 열고, `Host` 헤더를 검사해 다른 이름으로 들어오는 요청(DNS 리바인딩 등)은 403.
 - 명령줄의 `--token=…`, `--password …` 같은 값은 저장 전에 `***`로 마스킹(argv와 command_line 모두).
